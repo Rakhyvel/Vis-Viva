@@ -227,12 +227,17 @@ impl<Msg: Clone + 'static> Widget<Msg> for Button<Msg> {
             self.content = ButtonContent::Icon(src.get());
         }
 
-        self.hovered = self.active && app.mouse_over(&self.rect);
+        self.hovered = app.mouse_over(&self.rect);
 
-        if self.active && self.hovered && !app.is_click_consumed() && app.mouse_left_clicked {
-            if let Some(msg) = &self.on_click {
-                msgq.push(msg.clone());
-                app.consume_click();
+        if self.hovered && app.mouse_left_clicked && !app.is_click_consumed() {
+            // Consume all clicks, even if disabled
+            app.consume_click();
+
+            // Only send our message if we're active
+            if self.active {
+                if let Some(msg) = &self.on_click {
+                    msgq.push(msg.clone());
+                }
             }
         }
     }

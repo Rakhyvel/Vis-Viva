@@ -107,17 +107,17 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] dont do depletion marks for transfers if the transfer will end before it depletes. Or filled if depletion is first. Whichever
   - [x] disable miner if no power
   - [ ] small UI fixes
+    - [x] UI should consume clicks
     - [ ] make buttons/sliders pause automatically
-    - [ ] space to play/pause, < > to speed down/up, esc to close top modal
-    - [ ] show `No upcoming events` in event list if there's no upcoming events
-    - [ ] show `unmeasured` in italic instead of `-` for bodies
     - [ ] preserve scroll state
-    - [ ] UI should consume clicks
-    - [ ] Scroll bars
     - [ ] Empty progress bars should not be blue
-    - [ ] text size based sizes, rather than raw pixels
-    - [ ] collapsible sections, with caret
     - [ ] dont show porkchop plot until its needed
+    - [ ] show `No upcoming events` in event list if there's no upcoming events
+    - [ ] space to play/pause, < > to speed down/up, esc to close top modal
+    - [ ] Scroll bars
+    - [ ] show `unmeasured` in italic instead of `-` for bodies
+    - [ ] collapsible sections, with caret
+    - [ ] text size based sizes, rather than raw pixels
 - [ ] Science
   - [ ] Start off with a full Pico docked
   - [ ] measurements

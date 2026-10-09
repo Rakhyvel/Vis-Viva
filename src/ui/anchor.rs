@@ -97,6 +97,10 @@ impl<Msg: Clone + 'static> Widget<Msg> for Anchor<Msg> {
             self.child.layout(pos);
         }
         self.child.as_mut().update(app, msgq);
+
+        if app.mouse_left_clicked && app.mouse_over(&self.rect) {
+            app.consume_click();
+        }
     }
 
     fn render(&self, app: &App) {
