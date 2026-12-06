@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use apricot::high_precision::WorldPosition;
 use hecs::{Entity, World};
 use nalgebra_glm::vec3;
 
@@ -16,6 +15,7 @@ use crate::{
         parts::{id_hash, PartInventory, PartRegistry},
         propulsion::spawn_craft,
         resources::{Electrolyzer, Resource, ResourceStore, SolarPanel},
+        world_position::WorldPosition,
     },
 };
 

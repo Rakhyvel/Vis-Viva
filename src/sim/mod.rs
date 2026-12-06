@@ -31,6 +31,7 @@ pub mod parts;
 pub mod propulsion;
 pub mod resources;
 pub mod transfer;
+pub mod world_position;
 
 pub struct Sim {
     world: World,
