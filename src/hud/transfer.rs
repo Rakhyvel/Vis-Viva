@@ -1,4 +1,11 @@
-use apricot::app::App;
+use apricot::{
+    app::App,
+    container,
+    ui::{
+        layout, recv_msgs, Align, Button, ButtonLook, Container, Flow, Justify, Label, Modal,
+        ProgressBar, Rule, ScrollContainer, Widget, STYLE,
+    },
+};
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec2};
 
@@ -109,9 +116,9 @@ impl TransferUi {
         const HEIGHT: f32 = 360.0;
 
         let mut left: Vec<Box<dyn Widget<TransferMessages>>> =
-            vec![Box::new(Label::new("FROM").font(font_small_bold, app))];
+            vec![Box::new(Label::new("FROM", font_small_bold, &app.renderer))];
         let mut right: Vec<Box<dyn Widget<TransferMessages>>> =
-            vec![Box::new(Label::new("TO").font(font_small_bold, app))];
+            vec![Box::new(Label::new("TO", font_small_bold, &app.renderer))];
 
         let transfers: Vec<Transfer> = world.query::<&Transfer>().iter().map(|(_, t)| *t).collect();
         let pumping_out = |p: Pool| transfers.iter().any(|t| t.from == p);
@@ -156,13 +163,15 @@ impl TransferUi {
 
             // Only head a group if it has something under it
             if !left_rows.is_empty() {
-                left.push(Box::new(
-                    Label::new(name.clone()).font(font_small_bold, app),
-                ));
+                left.push(Box::new(Label::new(
+                    name.clone(),
+                    font_small_bold,
+                    &app.renderer,
+                )));
                 left.extend(left_rows);
             }
             if !right_rows.is_empty() {
-                right.push(Box::new(Label::new(name).font(font_small_bold, app)));
+                right.push(Box::new(Label::new(name, font_small_bold, &app.renderer)));
                 right.extend(right_rows);
             }
         }
@@ -180,28 +189,27 @@ impl TransferUi {
         .flow(Flow::Horizontal);
 
         let mut widgets: Vec<Box<dyn Widget<TransferMessages>>> = vec![
-            Box::new(Label::new("TRANSFER RESOURCES").font(font_big, app)),
-            Box::new(HRule::new(STYLE.border, 1.0, COL_W * 2.0)),
+            Box::new(Label::new("TRANSFER RESOURCES", font_big, &app.renderer)),
+            Box::new(Rule::horizontal(COL_W * 2.0)),
             Box::new(columns),
             Box::new(
                 Button::text(vec2(COL_W * 2.0, 30.0), "Start transfer")
-                    .use_style(&STYLE)
                     .active(self.from.is_some() && self.to.is_some())
                     .on_click(TransferMessages::Transfer),
             ),
-            Box::new(HRule::new(STYLE.border, 1.0, COL_W * 2.0)),
+            Box::new(Rule::horizontal(COL_W * 2.0)),
         ];
 
-        widgets.push(Box::new(
-            Label::new("ACTIVE TRANSFERS").font(font_small_bold, app),
-        ));
+        widgets.push(Box::new(Label::new(
+            "ACTIVE TRANSFERS",
+            font_small_bold,
+            &app.renderer,
+        )));
         widgets.push(transfer_list(world, craft, COL_W * 2.0, app));
-        widgets.push(Box::new(HRule::new(STYLE.border, 1.0, COL_W * 2.0)));
+        widgets.push(Box::new(Rule::horizontal(COL_W * 2.0)));
 
         widgets.push(Box::new(
-            Button::text(vec2(COL_W * 2.0, 30.0), "Close")
-                .use_style(&STYLE)
-                .on_click(TransferMessages::Close),
+            Button::text(vec2(COL_W * 2.0, 30.0), "Close").on_click(TransferMessages::Close),
         ));
 
         self.modal = Modal::new(Box::new(
@@ -213,7 +221,7 @@ impl TransferUi {
         ))
         .shown(self.modal.is_shown());
 
-        self.modal.reposition(app);
+        layout(app, &mut self.modal);
     }
 
     pub fn render(&self, app: &App) {
@@ -247,17 +255,15 @@ fn pool_card(
         .active(active)
         .on_click(msg);
     let button = if selected {
-        button.use_style_accented(&STYLE)
+        button.look(ButtonLook::accented(&STYLE))
     } else {
-        button.use_style(&STYLE)
+        button
     };
 
     Box::new(
         container!(
             button,
-            ProgressBar::new(vec2(width, 4.0))
-                .use_style(&STYLE)
-                .progress(stored / cap)
+            ProgressBar::new(vec2(width, 4.0)).progress(stored / cap)
         )
         .padding(Vec2::zeros())
         .gap(2.0),
@@ -289,18 +295,16 @@ fn modal_transfer_row(
 
     Box::new(
         Container::new(vec![
-            Box::new(Label::new(transfer_label(world, t)).font(font, app)),
+            Box::new(Label::new(transfer_label(world, t), font, &app.renderer)),
             Box::new(
-                Button::text(vec2(70.0, 24.0), "Cancel")
-                    .use_style(&STYLE)
-                    .on_click(TransferMessages::Cancel(e)),
+                Button::text(vec2(70.0, 24.0), "Cancel").on_click(TransferMessages::Cancel(e)),
             ),
         ])
         .flow(Flow::Horizontal)
         .justify(Justify::SpaceBetween)
         .cross_align(Align::Center)
         .padding(Vec2::zeros())
-        .fixed_width(vec2(width, 0.0)),
+        .fixed_width(width),
     )
 }
 
@@ -328,9 +332,7 @@ fn transfer_list(
 
     let rows: Vec<Box<dyn Widget<TransferMessages>>> = if transfers.is_empty() {
         vec![Box::new(
-            Label::new("No transfers")
-                .font(font_italic, app)
-                .color(STYLE.text_secondary),
+            Label::new("No transfers", font_italic, &app.renderer).color(STYLE.text_secondary),
         )]
     } else {
         transfers

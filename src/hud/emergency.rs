@@ -1,4 +1,8 @@
-use apricot::{app::App, render::assets::FontId};
+use apricot::{
+    app::App,
+    render::assets::FontId,
+    ui::{layout, Align, Anchor, AnchorPoint, Container, Label, Widget, STYLE},
+};
 use hecs::World;
 use nalgebra_glm::{vec2, I32Vec2};
 
@@ -38,26 +42,16 @@ impl EmergencyBanner {
 
         let font_big: FontId = app.renderer.get_font_id_from_name("font-big").unwrap();
 
-        let mut lines_labels: Vec<Box<dyn Widget<()>>> = vec![Box::new(
-            Label::new("CREW EMERGENCY!")
-                .font(font_big, app)
-                .color(STYLE.negative),
-        )];
-
-        for line in lines {
-            lines_labels.push(Box::new(
-                Label::new(line).font(font_big, app).color(STYLE.negative),
-            ))
-        }
-
-        let container = Container::new(lines_labels)
+        let mut container = Container::new(vec![])
             .cross_align(Align::Center)
             .background_color(STYLE.surface)
             .border(STYLE.negative, 2.0);
+        for line in std::iter::once("CREW EMERGENCY!".to_string()).chain(lines) {
+            container.push(Label::new(line, font_big, &app.renderer).color(STYLE.negative));
+        }
 
-        let mut anchor =
-            Anchor::new(Box::new(container), AnchorPoint::TopCenter).margin(vec2(16.0, 16.0));
-        anchor.reposition(app);
+        let mut anchor = Anchor::new(container, AnchorPoint::TopCenter).margin(vec2(16.0, 16.0));
+        layout(app, &mut anchor);
         self.anchor = Some(anchor);
     }
 

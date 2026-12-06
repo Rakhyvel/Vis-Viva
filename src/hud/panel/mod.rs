@@ -1,6 +1,12 @@
 use std::{cell::Cell, rc::Rc};
 
-use apricot::app::App;
+use apricot::{
+    app::App,
+    ui::{
+        layout, Align, Anchor, AnchorPoint, Button, ButtonLook, Container, Flow, Label, Rule,
+        ScrollContainer, Widget, STYLE,
+    },
+};
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec2};
 
@@ -68,21 +74,19 @@ pub fn build(
     let panel_h = (ctx.app.window_size.y as f32 - MARGIN * 3.0 - footer_h).max(0.0);
 
     let mut anchor = Anchor::new(
-        Box::new(ScrollContainer::new(
+        ScrollContainer::new(
             Vec2::new(300.0, panel_h),
-            Box::new(
-                Container::new(widgets)
-                    .cross_align(Align::Start)
-                    .background_color(STYLE.surface)
-                    .border(STYLE.border, 1.0)
-                    .padding(vec2(8.0, 8.0))
-                    .min_size(Vec2::new(300.0, panel_h)),
-            ),
-        )),
+            Container::new(widgets)
+                .cross_align(Align::Start)
+                .background_color(STYLE.surface)
+                .border(STYLE.border, 1.0)
+                .padding(vec2(8.0, 8.0))
+                .min_size(Vec2::new(300.0, panel_h)),
+        ),
         AnchorPoint::TopRight,
     )
     .margin(vec2(MARGIN, MARGIN));
-    anchor.reposition(ctx.app);
+    layout(ctx.app, &mut anchor);
     (anchor, bindings)
 }
 
@@ -103,8 +107,8 @@ fn build_selection_widgets(ctx: &PanelCtx, selected: Entity) -> Section {
         .get::<&Named>(selected)
         .map(|n| n.name.clone())
         .unwrap_or_else(|_| "???".into());
-    out.push(Label::new(name).font(font_big, ctx.app));
-    out.push(HRule::new(STYLE.border, 1.0, WIDTH));
+    out.push(Label::new(name, font_big, &ctx.app.renderer));
+    out.push(Rule::horizontal(WIDTH));
 
     if ctx
         .world
@@ -129,12 +133,12 @@ fn build_crumbs(ctx: &PanelCtx, selected: Entity) -> Vec<Box<dyn Widget<CommandM
     let mut crumbs: Vec<Box<dyn Widget<CommandMessages>>> = vec![];
     for (i, e) in ancestors.iter().enumerate() {
         if i > 0 {
-            crumbs.push(Box::new(Label::new(">").font(font, ctx.app)));
+            crumbs.push(Box::new(Label::new(">", font, &ctx.app.renderer)));
         }
         let name = ctx.world.get::<&Named>(*e).unwrap().name.clone();
         crumbs.push(Box::new(
-            Button::fit(name, font, ctx.app, vec2(0.0, 0.0))
-                .use_style_link(&STYLE)
+            Button::fit(name, font, &ctx.app.renderer, vec2(0.0, 0.0))
+                .look(ButtonLook::link(&STYLE))
                 .on_click(CommandMessages::SelectEntity { entity: *e }),
         ));
     }

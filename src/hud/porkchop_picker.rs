@@ -1,7 +1,10 @@
 use std::{cell::Cell, marker::PhantomData, rc::Rc};
 
 use apricot::{
-    app::App, geometry::rectangle::Rectangle, input::MouseButton, render::assets::TextureId,
+    app::App,
+    geometry::rectangle::Rectangle,
+    render::assets::TextureId,
+    ui::{Drag, MsgQueue, UpdateCx, Widget, STYLE},
 };
 use nalgebra_glm::{vec2, vec4, Vec2, Vec4};
 
@@ -20,7 +23,7 @@ pub struct PorkchopPicker<Msg> {
     selected: Rc<Cell<(usize, usize)>>,
     optimum: Rc<Cell<(usize, usize)>>,
     axes: Rc<Cell<Option<PlotAxes>>>,
-    dragging: bool,
+    drag: Drag,
     _msg: PhantomData<Msg>,
 }
 
@@ -64,7 +67,7 @@ impl<Msg> PorkchopPicker<Msg> {
             selected,
             optimum,
             axes,
-            dragging: false,
+            drag: Drag::default(),
             _msg: PhantomData,
         }
     }
@@ -250,20 +253,12 @@ impl<Msg> PorkchopPicker<Msg> {
 }
 
 impl<Msg: Clone + 'static> Widget<Msg> for PorkchopPicker<Msg> {
-    fn update(&mut self, app: &App, _msgq: &mut MsgQueue<Msg>) {
-        if !app.input.is_click_consumed() {
-            if (app.input.mouse_dragging(MouseButton::Left)
-                || app.input.mouse_clicked(MouseButton::Left))
-                && app.mouse_over(&self.plot_rect())
-            {
-                self.dragging = true;
-            }
-            if !app.input.mouse_dragging(MouseButton::Left) {
-                self.dragging = false;
-            }
-        }
-        if self.dragging {
-            self.selected.set(self.cell_at(app.input.mouse_pos))
+    fn overlay_update(&mut self, _cx: &UpdateCx, _msgq: &mut MsgQueue<Msg>) {}
+
+    fn update(&mut self, cx: &UpdateCx, _msgq: &mut MsgQueue<Msg>) {
+        let pointer = cx.pointer();
+        if self.drag.update(&self.plot_rect(), pointer) {
+            self.selected.set(self.cell_at(pointer.pos()));
         }
     }
 
@@ -301,12 +296,12 @@ impl<Msg: Clone + 'static> Widget<Msg> for PorkchopPicker<Msg> {
         }
     }
 
-    fn size(&self) -> Vec2 {
+    fn measure(&self) -> Vec2 {
         self.rect.size
     }
 
-    fn layout(&mut self, pos: Vec2) {
-        self.rect.pos = pos
+    fn place(&mut self, area: Rectangle) {
+        self.rect.pos = area.pos;
     }
 }
 

@@ -1,4 +1,8 @@
-use apricot::{app::App, geometry::rectangle::Rectangle};
+use apricot::{
+    app::App,
+    container,
+    ui::{layout, recv_msgs, Align, Button, Label, Modal, Rule, Widget, STYLE},
+};
 use nalgebra_glm::{vec2, vec4};
 
 use crate::{astro::epoch::EphemerisTime, sim::resources::Resource};
@@ -15,7 +19,7 @@ pub struct GameOverUi {
 impl GameOverUi {
     pub fn new() -> Self {
         Self {
-            modal: Modal::new(Box::new(container!())),
+            modal: Modal::new(container!()),
         }
     }
 
@@ -31,33 +35,27 @@ impl GameOverUi {
             Resource::Hydrogen => unreachable!("hydrogen isn't life critical?"),
         };
 
-        self.modal = Modal::new(Box::new(
-            Container::new(vec![
-                Box::new(
-                    Label::new("CREW LOST")
-                        .font(font_big, app)
-                        .color(STYLE.negative),
-                ),
-                Box::new(HRule::new(STYLE.border, 1.0, WIDTH)),
-                Box::new(Label::new(format!("{station}: {reason}")).font(font, app)),
-                Box::new(
-                    Label::new(when.short_date().unwrap_or("???".into()))
-                        .font(font, app)
-                        .color(STYLE.text_secondary),
-                ),
-                Box::new(
-                    Button::text(vec2(WIDTH, 30.0), "Close")
-                        .use_style(&STYLE)
-                        .on_click(GameOverMessages::Close),
-                ),
-            ])
+        self.modal = Modal::new(
+            container![
+                Label::new("CREW LOST", font_big, &app.renderer).color(STYLE.negative),
+                Rule::horizontal(WIDTH),
+                Label::new(format!("{station}: {reason}"), font, &app.renderer),
+                Label::new(
+                    when.short_date().unwrap_or("???".into()),
+                    font,
+                    &app.renderer
+                )
+                .color(STYLE.text_secondary),
+                Button::text(vec2(WIDTH, 30.0), "Close").on_click(GameOverMessages::Close),
+            ]
             .cross_align(Align::Center)
             .background_color(STYLE.surface)
             .border(STYLE.border, 1.0)
             .padding(vec2(12.0, 12.0)),
-        ))
+        )
+        .backdrop(vec4(0.0, 0.0, 0.0, 0.6))
         .shown(true);
-        self.modal.reposition(app);
+        layout(app, &mut self.modal);
     }
 
     pub fn update(&mut self, app: &App) {
@@ -71,12 +69,6 @@ impl GameOverUi {
     }
 
     pub fn render(&self, app: &App) {
-        if self.modal.is_shown() {
-            app.renderer.fill_rect(
-                Rectangle::new(0.0, 0.0, app.window_size.x as f32, app.window_size.y as f32),
-                vec4(0.0, 0.0, 0.0, 0.6),
-            );
-        }
         self.modal.render(app);
     }
 

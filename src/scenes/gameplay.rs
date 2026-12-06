@@ -4,15 +4,16 @@ use std::{cell::Cell, rc::Rc};
 
 use apricot::{
     app::{App, Scene, SceneCommand},
+    container,
     error::Error,
     model_set::ModelSet,
+    ui::{recv_msgs, Anchor, AnchorPoint, Widget},
 };
 use hecs::Entity;
 use sdl2::keyboard::Scancode;
 
 use crate::{
     astro::state::State,
-    container,
     generation::new_game::{new_game, NewGame},
     hud::{
         emergency::{emergency_lines, EmergencyBanner},
@@ -52,9 +53,6 @@ pub struct Gameplay {
     rig: CameraRig,
     scene: SceneRenderer,
     picker: Picker,
-
-    /// Used for tab key latch
-    prev_tab_state: bool,
 
     footer: Footer,
     gui: Anchor<CommandMessages>,
@@ -278,10 +276,8 @@ impl Gameplay {
 
             selection,
 
-            prev_tab_state: false,
-
             footer: Footer::new(),
-            gui: Anchor::new(Box::new(container![]), AnchorPoint::TopRight),
+            gui: Anchor::new(container![], AnchorPoint::TopRight),
             gui_built_for: None,
             gui_bindings: vec![],
             fabricator_ui: FabricatorUi::new(),

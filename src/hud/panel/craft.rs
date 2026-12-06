@@ -1,5 +1,6 @@
 use std::{cell::RefCell, rc::Rc};
 
+use apricot::ui::{Button, ButtonLook, Container, Flow, Justify, Label, Rule, STYLE};
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec2};
 
@@ -33,21 +34,16 @@ pub fn craft_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     if let Ok(_) = ctx.world.get::<&Docking>(selected) {
         out.push(
             Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Undock")
-                .use_style(&STYLE)
-                .bound_active(ctx.controls_enabled.clone())
+                .active(ctx.controls_enabled.clone())
                 .on_click(CommandMessages::Undock { entity: selected }),
         );
     } else {
         out.merge(mission_section(ctx, selected));
     }
 
-    out.push(Label::new("ENGINE").font(font_small_bold, ctx.app));
+    out.push(Label::new("ENGINE", font_small_bold, &ctx.app.renderer));
 
-    out.push(
-        Label::bound(craft_dv_text.clone())
-            .font(font, ctx.app)
-            .color(STYLE.text),
-    );
+    out.push(Label::new(craft_dv_text.clone(), font, &ctx.app.renderer).color(STYLE.text));
 
     out.bindings.push(Binding::new({
         let craft_dv_text = craft_dv_text.clone();
@@ -82,7 +78,7 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
 
     let is_idle = craft.command.is_none();
 
-    out.push(Label::new("MISSION").font(font_small_bold, ctx.app));
+    out.push(Label::new("MISSION", font_small_bold, &ctx.app.renderer));
 
     if let Some(command) = &craft.command {
         let (verb, target) = command.title_parts();
@@ -100,11 +96,7 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
         } else {
             format!("{} - QUEUED", title)
         };
-        out.push(
-            Label::new(header)
-                .font(font_small_bold, ctx.app)
-                .color(STYLE.accent),
-        );
+        out.push(Label::new(header, font_small_bold, &ctx.app.renderer).color(STYLE.accent));
 
         for burn in command.burn_schedule() {
             out.merge(burn_card(ctx, &burn));
@@ -113,15 +105,13 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
         if !craft.command_scheduled {
             out.push(
                 Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Cancel Mission")
-                    .use_style(&STYLE)
-                    .bound_active(ctx.controls_enabled.clone())
+                    .active(ctx.controls_enabled.clone())
                     .on_click(CommandMessages::CancelCommand { craft: selected }),
             );
         }
     } else {
         out.push(
-            Label::new("NO MISSION ASSIGNED")
-                .font(font_small_italic, ctx.app)
+            Label::new("NO MISSION ASSIGNED", font_small_italic, &ctx.app.renderer)
                 .color(STYLE.text_disabled),
         );
     }
@@ -129,12 +119,12 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
     if is_idle {
         out.push(
             Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Plan Mission...")
-                .use_style_accented(&STYLE)
-                .bound_active(ctx.controls_enabled.clone())
+                .look(ButtonLook::accented(&STYLE))
+                .active(ctx.controls_enabled.clone())
                 .on_click(CommandMessages::OpenManeuver { craft: selected }),
         )
     };
-    out.push(HRule::new(STYLE.border, 1.0, WIDTH));
+    out.push(Rule::horizontal(WIDTH));
 
     out
 }
@@ -164,34 +154,35 @@ fn burn_card(ctx: &PanelCtx, burn: &ScheduledBurn) -> Section {
             Box::new(
                 Container::new(vec![
                     Box::new(
-                        Label::new(burn.desc)
-                            .font(font_small_bold, ctx.app)
+                        Label::new(burn.desc, font_small_bold, &ctx.app.renderer)
                             .color(title_color),
                     ),
                     Box::new(
-                        Label::new(format!("{:.0} m/s", burn.dv))
-                            .font(font_small_bold, ctx.app)
-                            .color(title_color),
+                        Label::new(
+                            format!("{:.0} m/s", burn.dv),
+                            font_small_bold,
+                            &ctx.app.renderer,
+                        )
+                        .color(title_color),
                     ),
                 ])
                 .flow(Flow::Horizontal)
                 .justify(Justify::SpaceBetween)
                 .padding(Vec2::zeros())
-                .fixed_width(vec2(WIDTH - 16.0, 0.0)),
+                .fixed_width(WIDTH - 16.0),
             ),
             Box::new(
-                Label::new(burn.t().as_calendar().unwrap_or("???".into()))
-                    .font(font, ctx.app)
-                    .color(date_color),
+                Label::new(
+                    burn.t().as_calendar().unwrap_or("???".into()),
+                    font,
+                    &ctx.app.renderer,
+                )
+                .color(date_color),
             ),
-            Box::new(
-                Label::bound(countdown.clone())
-                    .font(font, ctx.app)
-                    .color(date_color),
-            ),
+            Box::new(Label::new(countdown.clone(), font, &ctx.app.renderer).color(date_color)),
         ])
         .border(STYLE.border, 1.0)
-        .fixed_width(vec2(WIDTH, 0.0))
+        .fixed_width(WIDTH)
         .padding(vec2(8.0, 8.0)),
     );
 

@@ -5,7 +5,11 @@ use std::{
     rc::Rc,
 };
 
-use apricot::{app::App, geometry::rectangle::Rectangle};
+use apricot::{
+    app::App,
+    geometry::rectangle::Rectangle,
+    ui::{oklch, MsgQueue, Style, UpdateCx, Widget},
+};
 use nalgebra_glm::{vec2, vec4, Vec2, Vec4};
 
 use crate::{
@@ -349,12 +353,14 @@ impl MarkKind {
 }
 
 impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
-    fn update(&mut self, app: &App, _msgq: &mut MsgQueue<Msg>) {
+    fn overlay_update(&mut self, _cx: &UpdateCx, _msgq: &mut MsgQueue<Msg>) {}
+
+    fn update(&mut self, cx: &UpdateCx, _msgq: &mut MsgQueue<Msg>) {
         const MARK_R: f32 = 8.5;
         let cy = self.baseline_y();
         let shape_cy = cy - Self::EVENT_TICK_HEIGHT - 13.0;
 
-        let m = app.input.mouse_pos;
+        let m = cx.pointer().pos();
 
         self.hovered = self
             .marks
@@ -477,12 +483,12 @@ impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
         app.renderer.pop_clip();
     }
 
-    fn size(&self) -> Vec2 {
+    fn measure(&self) -> Vec2 {
         self.rect.size
     }
 
-    fn layout(&mut self, pos: Vec2) {
-        self.rect.pos = pos;
+    fn place(&mut self, area: Rectangle) {
+        self.rect.pos = area.pos;
     }
 }
 

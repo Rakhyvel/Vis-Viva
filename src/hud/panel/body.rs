@@ -1,4 +1,4 @@
-use apricot::ui::{Button, Label, Rule, Widget, STYLE};
+use apricot::ui::{Button, ButtonLook, Label, Rule, Widget, STYLE};
 use hecs::Entity;
 use nalgebra_glm::vec2;
 
@@ -63,7 +63,7 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
             Box::new(stat_row(k, v.to_string(), STYLE.text, WIDTH, ctx.app))
                 as Box<dyn Widget<CommandMessages>>
         }));
-        widgets.push(Box::new(Rule::horizontal(1.0)));
+        widgets.push(Box::new(Rule::horizontal(WIDTH)));
     }
 
     let body_rows = [
@@ -110,7 +110,7 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
 
     if !children.is_empty() {
         let has_parent = ctx.world.get::<&ParentBody>(selected).is_ok();
-        out.push(Rule::horizontal(1.0));
+        out.push(Rule::horizontal(WIDTH));
         out.push(Label::new(
             if has_parent { "MOONS" } else { "PLANETS" },
             font_small_bold,
@@ -120,7 +120,7 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
             let child_name = ctx.world.get::<&Named>(*e).ok()?;
             Some(Box::new(
                 Button::fit(&child_name.name, font, &ctx.app.renderer, vec2(0.0, 0.0))
-                    .use_style_link(&STYLE)
+                    .look(ButtonLook::link(&STYLE))
                     .on_click(CommandMessages::SelectEntity { entity: *e }),
             ) as Box<dyn Widget<CommandMessages>>)
         }));
@@ -135,13 +135,13 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         .collect(); // TODO: We don't have to collect just to check for is_emtpy, do we?
 
     if !craft.is_empty() {
-        out.push(Rule::horizontal(1.0));
+        out.push(Rule::horizontal(WIDTH));
         out.push(Label::new("CRAFT", font_small_bold, &ctx.app.renderer));
         out.widgets.extend(craft.iter().filter_map(|e| {
             let child_name = ctx.world.get::<&Named>(*e).ok()?;
             Some(Box::new(
                 Button::fit(&child_name.name, font, &ctx.app.renderer, vec2(0.0, 0.0))
-                    .use_style_link(&STYLE)
+                    .look(ButtonLook::link(&STYLE))
                     .on_click(CommandMessages::SelectEntity { entity: *e }),
             ) as Box<dyn Widget<CommandMessages>>)
         }));

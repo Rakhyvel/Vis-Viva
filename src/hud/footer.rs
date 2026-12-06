@@ -3,7 +3,14 @@ use std::{
     rc::Rc,
 };
 
-use apricot::app::App;
+use apricot::{
+    app::App,
+    container,
+    ui::{
+        layout, recv_msgs, Align, Anchor, AnchorPoint, Button, ButtonLook, Container, Flow, Icon,
+        Justify, Label, MsgQueue, Rule, ScrollContainer, Shape, Widget, STYLE,
+    },
+};
 use nalgebra_glm::{vec2, I32Vec2, Vec2};
 
 use crate::{
@@ -51,7 +58,7 @@ pub struct Footer {
 impl Footer {
     pub fn new() -> Self {
         Self {
-            anchor: Anchor::new(Box::new(container![]), AnchorPoint::BottomRight),
+            anchor: Anchor::new(container![], AnchorPoint::BottomRight),
             built_for: None,
 
             marks: Rc::new(RefCell::new(vec![])),
@@ -76,7 +83,7 @@ impl Footer {
     }
 
     pub fn height(&self) -> f32 {
-        self.anchor.size().y
+        self.anchor.measure().y
     }
 
     pub fn set_marks(&mut self, marks: Vec<TimelineMark>) {
@@ -131,17 +138,15 @@ impl Footer {
         const MARGIN: f32 = 16.0;
 
         let mut anchor = Anchor::new(
-            Box::new(
-                Container::new(self.build_widgets(app, now))
-                    .padding(vec2(0.0, 0.0))
-                    .gap(MARGIN)
-                    .cross_align(Align::End)
-                    .flow(Flow::Horizontal),
-            ),
+            Container::new(self.build_widgets(app, now))
+                .padding(vec2(0.0, 0.0))
+                .gap(MARGIN)
+                .cross_align(Align::End)
+                .flow(Flow::Horizontal),
             AnchorPoint::BottomRight,
         )
         .margin(vec2(MARGIN, MARGIN));
-        anchor.reposition(app);
+        layout(app, &mut anchor);
         anchor
     }
 
@@ -162,61 +167,45 @@ impl Footer {
             .chain(upcoming.iter().map(|m| event_row(m, false, app)))
             .collect();
 
-        let turn_controls = Container::new(vec![
-            Box::new(ScrollContainer::new(
+        let turn_controls = container![
+            ScrollContainer::new(
                 Vec2::new(WIDTH - 16.0, LIST_H),
-                Box::new(Container::new(rows).padding(Vec2::zeros()).gap(2.0)),
-            )),
-            Box::new(HRule::new(STYLE.border, 1.0, WIDTH - 16.0)),
-            Box::new(
-                Container::new(vec![
-                    Box::new(
-                        Button::icon_bound(vec2(30.0, 30.0), self.transport_icon.clone())
-                            .use_style_accented(&STYLE)
-                            .on_click(TurnMessages::TogglePlay),
-                    ),
-                    Box::new(
-                        Button::icon(vec2(30.0, 30.0), Icon::SlowForward)
-                            .use_style_accented(&STYLE)
-                            .bound_active(self.can_slow_down.clone())
-                            .on_click(TurnMessages::SlowDown),
-                    ),
-                    Box::new(
-                        Button::icon(vec2(30.0, 30.0), Icon::FastForward)
-                            .use_style_accented(&STYLE)
-                            .bound_active(self.can_speed_up.clone())
-                            .on_click(TurnMessages::SpeedUp),
-                    ),
-                    Box::new(
-                        Container::new(vec![Box::new(
-                            Label::bound(self.speed_label.clone()).font(font, app),
-                        )])
-                        .background_color(STYLE.surface)
-                        .border(STYLE.border, 1.0)
-                        .min_size(vec2(0.0, 30.0)),
-                    ),
-                    Box::new(
-                        Container::new(vec![Box::new(
-                            Label::bound(self.calendar.clone()).font(font, app),
-                        )])
-                        .background_color(STYLE.surface)
-                        .border(STYLE.border, 1.0)
-                        .min_size(vec2(0.0, 30.0)),
-                    ),
-                ])
-                .flow(Flow::Horizontal)
-                .cross_align(Align::Center)
-                .padding(vec2(0.0, 0.0))
-                .gap(0.0),
+                Container::new(rows).padding(Vec2::zeros()).gap(2.0),
             ),
-        ])
+            Rule::horizontal(WIDTH - 16.0),
+            container![
+                Button::icon(vec2(30.0, 30.0), self.transport_icon.clone())
+                    .look(ButtonLook::accented(&STYLE))
+                    .on_click(TurnMessages::TogglePlay),
+                Button::icon(vec2(30.0, 30.0), Icon::SlowForward)
+                    .look(ButtonLook::accented(&STYLE))
+                    .active(self.can_slow_down.clone())
+                    .on_click(TurnMessages::SlowDown),
+                Button::icon(vec2(30.0, 30.0), Icon::FastForward)
+                    .look(ButtonLook::accented(&STYLE))
+                    .active(self.can_speed_up.clone())
+                    .on_click(TurnMessages::SpeedUp),
+                container![Label::new(self.speed_label.clone(), font, &app.renderer)]
+                    .background_color(STYLE.surface)
+                    .border(STYLE.border, 1.0)
+                    .min_size(vec2(0.0, 30.0)),
+                container![Label::new(self.calendar.clone(), font, &app.renderer)]
+                    .background_color(STYLE.surface)
+                    .border(STYLE.border, 1.0)
+                    .min_size(vec2(0.0, 30.0)),
+            ]
+            .flow(Flow::Horizontal)
+            .cross_align(Align::Center)
+            .padding(vec2(0.0, 0.0))
+            .gap(0.0),
+        ]
         .background_color(STYLE.surface)
         .border(STYLE.border, 1.0)
         .flow(Flow::Vertical)
         .cross_align(Align::Center)
         .fixed_size(Vec2::new(300.0, 150.0));
 
-        let remaining = app.window_size.x as f32 - turn_controls.size().x - 16.0 - 32.0;
+        let remaining = app.window_size.x as f32 - turn_controls.measure().x - 16.0 - 32.0;
 
         vec![
             Box::new(
@@ -243,22 +232,24 @@ fn event_row(mark: &TimelineMark, accented: bool, app: &App) -> Box<dyn Widget<T
     };
 
     let left = container!(
-        // Shape::new(vec2(28.0, 28.0), mesh, rot, mark.kind.color(), 10.0), // TODO: fix once we move to apricot's ui
+        Shape::poly(vec2(28.0, 28.0), sides, mark.kind.color())
+            .rotation(rot)
+            .radius(10.0),
         container!(
             container!(
-                Label::new(mark.subject.clone())
-                    .font(font, app)
-                    .color(subject_color),
-                Label::new(mark.t.short_date().unwrap_or("???".into())).font(font, app),
+                Label::new(mark.subject.clone(), font, &app.renderer).color(subject_color),
+                Label::new(
+                    mark.t.short_date().unwrap_or("???".into()),
+                    font,
+                    &app.renderer
+                ),
             )
             .flow(Flow::Horizontal)
             .justify(Justify::SpaceBetween)
             .fixed_size(vec2(WIDTH - 52.0, 16.0))
             .padding(Vec2::zeros())
             .gap(0.0),
-            Label::new(mark.detail.clone())
-                .font(font, app)
-                .color(detail_color)
+            Label::new(mark.detail.clone(), font, &app.renderer).color(detail_color)
         )
         .padding(Vec2::zeros())
         .gap(0.0)
@@ -274,6 +265,6 @@ fn event_row(mark: &TimelineMark, accented: bool, app: &App) -> Box<dyn Widget<T
             .justify(Justify::SpaceBetween)
             .cross_align(Align::Start)
             .padding(Vec2::zeros())
-            .fixed_width(vec2(WIDTH - 16.0, 0.0)),
+            .fixed_width(WIDTH - 16.0),
     )
 }

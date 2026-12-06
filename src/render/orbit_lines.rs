@@ -1,6 +1,9 @@
 use std::{collections::HashMap, f64::consts::PI};
 
-use apricot::render::lines::{LineFade, LinePath, LineStyle};
+use apricot::{
+    render::lines::{LineFade, LinePath, LineStyle},
+    ui::STYLE,
+};
 use hecs::{Entity, World};
 use nalgebra_glm::{DVec3, Vec3};
 

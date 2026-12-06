@@ -1,6 +1,10 @@
 use std::cell::RefCell;
 
-use apricot::app::App;
+use apricot::{
+    app::App,
+    container,
+    ui::{Align, BoundText, Container, Flow, Justify, Label, Widget, STYLE},
+};
 use hecs::World;
 use nalgebra_glm::{vec2, Vec4};
 
@@ -54,7 +58,7 @@ impl Section {
 
     fn into_card(self) -> Section {
         let c = Container::new(self.widgets)
-            .fixed_width(vec2(280.0, 0.0))
+            .fixed_width(280.0)
             .border(STYLE.border, 1.0);
         Section {
             widgets: vec![Box::new(c)],
@@ -65,7 +69,7 @@ impl Section {
 
 pub fn stat_row<Msg: Clone + 'static>(
     key: &str,
-    value: impl Into<String>,
+    value: impl Into<BoundText>,
     value_color: Vec4,
     width: f32,
     app: &App,
@@ -76,14 +80,12 @@ pub fn stat_row<Msg: Clone + 'static>(
         .get_font_id_from_name("font-small-bold")
         .unwrap();
     container!(
-        Label::new(key)
-            .font(font_small, app)
-            .color(STYLE.text_secondary),
-        Label::new(value).font(font, app).color(value_color),
+        Label::new(key, font_small, &app.renderer).color(STYLE.text_secondary),
+        Label::new(value, font, &app.renderer).color(value_color),
     )
     .flow(Flow::Horizontal)
     .justify(Justify::SpaceBetween)
     .cross_align(Align::Center)
-    .fixed_width(vec2(width, 0.0))
+    .fixed_width(width)
     .padding(vec2(0.0, 0.0))
 }

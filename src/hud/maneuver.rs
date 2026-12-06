@@ -28,8 +28,13 @@ use crate::{
 };
 use apricot::{
     app::App,
+    container,
     input::MouseButton,
     render::assets::{FontId, TextureId},
+    ui::{
+        layout, oklch, recv_msgs, Align, Button, ButtonLook, Container, Dropdown, Flow, Label,
+        Modal, Rule, Slider, Widget, STYLE,
+    },
 };
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec4};
@@ -52,7 +57,7 @@ pub struct ManeuverModal {
     result_depart_text: Rc<RefCell<String>>,
     result_date_text: Rc<RefCell<String>>,
     inclination_text: Rc<RefCell<String>>,
-    dv_color: Rc<RefCell<Vec4>>,
+    dv_color: Rc<Cell<Vec4>>,
     can_confirm: Rc<Cell<bool>>,
     theta: Rc<Cell<f32>>,
     axes: Rc<Cell<Option<PlotAxes>>>,
@@ -174,7 +179,7 @@ impl ManeuverModal {
             result_date_text: Rc::new(RefCell::new(String::new())),
             result_dv_text: Rc::new(RefCell::new(String::new())),
             inclination_text: Rc::new(RefCell::new(String::new())),
-            dv_color: Rc::new(RefCell::new(Vec4::zeros())),
+            dv_color: Rc::new(Cell::new(Vec4::zeros())),
             can_confirm: Rc::new(Cell::new(false)),
             theta: Rc::new(Cell::new(0.0)),
             axes: Rc::new(Cell::new(None)),
@@ -434,8 +439,8 @@ impl ManeuverModal {
             Some(_) if can_afford_plan => STYLE.positive,
             Some(_) => STYLE.negative,
         };
-        if *self.dv_color.borrow() != color {
-            *self.dv_color.borrow_mut() = color
+        if self.dv_color.get() != color {
+            self.dv_color.set(color)
         }
     }
 
@@ -452,8 +457,8 @@ impl ManeuverModal {
         let font_big: FontId = app.renderer.get_font_id_from_name("font-big").unwrap();
 
         let mut sections: Vec<Box<dyn Widget<ManeuverMessages>>> = vec![
-            Box::new(Label::new("PLAN MANEUVER:").font(font_big, app)),
-            Box::new(HRule::new(STYLE.border, 1.0, WIDTH)),
+            Box::new(Label::new("PLAN MANEUVER:", font_big, &app.renderer)),
+            Box::new(Rule::horizontal(WIDTH)),
         ];
 
         let craft = self.craft.unwrap();
@@ -501,17 +506,18 @@ impl ManeuverModal {
 
         sections.push(Box::new(
             container!(
-                Label::new("Maneuver kind:").font(font, app),
+                Label::new("Maneuver kind:", font, &app.renderer),
                 Dropdown::new(
                     "",
-                    vec2(WIDTH * 0.5, 40.0),
+                    WIDTH * 0.5,
                     kind_options
                         .iter()
                         .map(|k| (k.label(), ManeuverMessages::SelectKind(*(*k))))
                         .collect(),
+                    font,
+                    &app.renderer,
                 )
-                .selected(selected_kind_idx)
-                .use_style(&STYLE),
+                .selected(selected_kind_idx),
             )
             .flow(Flow::Horizontal)
             .cross_align(Align::Center)
@@ -530,19 +536,20 @@ impl ManeuverModal {
                     .and_then(|sd| destinations.iter().position(|(e, _)| *e == sd));
                 sections.push(Box::new(
                     container!(
-                        Label::new("Destination:").font(font, app),
+                        Label::new("Destination:", font, &app.renderer),
                         Dropdown::new(
                             "",
-                            vec2(WIDTH * 0.5, 40.0),
+                            WIDTH * 0.5,
                             destinations
                                 .iter()
                                 .map(|(entity, name)| {
                                     (name.clone(), ManeuverMessages::SelectDestination(*entity))
                                 })
                                 .collect(),
+                            font,
+                            &app.renderer,
                         )
-                        .selected(selected_dest_idx)
-                        .use_style(&STYLE),
+                        .selected(selected_dest_idx),
                     )
                     .flow(Flow::Horizontal)
                     .cross_align(Align::Center)
@@ -562,22 +569,18 @@ impl ManeuverModal {
                     Container::new(vec![
                         Box::new(
                             Button::text(vec2(30.0, 30.0), "<")
-                                .use_style(&STYLE)
                                 .on_click(ManeuverMessages::ShiftPorkchopLeft),
                         ),
                         Box::new(
                             Button::text(vec2(30.0, 30.0), ">")
-                                .use_style(&STYLE)
                                 .on_click(ManeuverMessages::ShiftPorkchopRight),
                         ),
                         Box::new(
                             Button::text(vec2(30.0, 30.0), "+")
-                                .use_style(&STYLE)
                                 .on_click(ManeuverMessages::ZoomPorkchopIn),
                         ),
                         Box::new(
                             Button::text(vec2(30.0, 30.0), "-")
-                                .use_style(&STYLE)
                                 .on_click(ManeuverMessages::ZoomPorkchopOut),
                         ),
                     ])
@@ -586,61 +589,59 @@ impl ManeuverModal {
 
                 if matches!(kind, ManeuverKind::Flyby | ManeuverKind::Transfer) {
                     sections.push(Box::new(
-                        Label::bound(self.inclination_text.clone())
-                            .font(font, app)
+                        Label::new(self.inclination_text.clone(), font, &app.renderer)
                             .color(STYLE.text),
                     ));
-                    sections.push(Box::new(
-                        Slider::new(vec2(WIDTH, 16.0), self.theta.clone()).use_style(&STYLE),
-                    ));
+                    sections.push(Box::new(Slider::new(vec2(WIDTH, 16.0), self.theta.clone())));
                 }
             }
         }
 
-        sections.push(Box::new(HRule::new(STYLE.border, 1.0, WIDTH)));
-        sections.push(Box::new(Label::new("RESULT").font(font_small_bold, app)));
+        sections.push(Box::new(Rule::horizontal(WIDTH)));
+        sections.push(Box::new(Label::new(
+            "RESULT",
+            font_small_bold,
+            &app.renderer,
+        )));
         sections.push(Box::new(
             container![
-                Label::new("dv: ").font(font, app).color(STYLE.text),
-                Label::bound(self.result_dv_text.clone())
-                    .font(font, app)
-                    .bind_color(self.dv_color.clone()),
+                Label::new("dv: ", font, &app.renderer).color(STYLE.text),
+                Label::new(self.result_dv_text.clone(), font, &app.renderer)
+                    .color(self.dv_color.clone()),
             ]
             .padding(vec2(0.0, 0.0))
             .flow(Flow::Horizontal),
         ));
         sections.push(Box::new(
             container![
-                Label::new("Departure: ").font(font, app).color(STYLE.text),
-                Label::bound(self.result_depart_text.clone()).font(font, app),
+                Label::new("Departure: ", font, &app.renderer).color(STYLE.text),
+                Label::new(self.result_depart_text.clone(), font, &app.renderer),
             ]
             .padding(vec2(0.0, 0.0))
             .flow(Flow::Horizontal),
         ));
         sections.push(Box::new(
             container![
-                Label::new("Arrival:   ").font(font, app).color(STYLE.text), // pad it out to match departure. This only works because we use a monospaced font
-                Label::bound(self.result_date_text.clone()).font(font, app),
+                Label::new("Arrival:   ", font, &app.renderer).color(STYLE.text), // pad it out to match departure. This only works because we use a monospaced font
+                Label::new(self.result_date_text.clone(), font, &app.renderer),
             ]
             .padding(vec2(0.0, 0.0))
             .flow(Flow::Horizontal),
         ));
 
         // Footer buttons
-        sections.push(Box::new(HRule::new(STYLE.border, 1.0, WIDTH)));
+        sections.push(Box::new(Rule::horizontal(WIDTH)));
 
         sections.push(Box::new(
             container![
-                Button::text(vec2(100.0, 30.0), "Close")
-                    .use_style(&STYLE)
-                    .on_click(ManeuverMessages::Close),
+                Button::text(vec2(100.0, 30.0), "Close").on_click(ManeuverMessages::Close),
                 Button::text(vec2(100.0, 30.0), "Confirm")
-                    .use_style_accented(&STYLE)
+                    .look(ButtonLook::accented(&STYLE))
                     .on_click(ManeuverMessages::Confirm)
                     .active(false)
-                    .bound_active(self.can_confirm.clone()),
+                    .active(self.can_confirm.clone()),
             ]
-            .fixed_width(vec2(WIDTH, 0.0))
+            .fixed_width(WIDTH)
             .flow(Flow::Horizontal)
             .cross_align(Align::Center),
         ));
@@ -653,7 +654,7 @@ impl ManeuverModal {
                 .border(STYLE.border, 1.0),
         ))
         .shown(true);
-        self.modal.reposition(app);
+        layout(app, &mut self.modal);
     }
 
     fn get_body_destinations(craft: Entity, world: &World) -> Vec<(Entity, String)> {

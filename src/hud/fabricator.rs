@@ -1,6 +1,11 @@
 use apricot::{
     app::App,
+    container,
     render::{assets::FontId, text::Font},
+    ui::{
+        layout, recv_msgs, Align, Button, Container, Flow, Label, Modal, ProgressBar, Rule,
+        ScrollContainer, Widget, STYLE,
+    },
 };
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec2};
@@ -103,15 +108,11 @@ impl FabricatorUi {
         const CARD_W: f32 = 300.0;
         const HEIGHT: f32 = 400.0;
 
-        let close = Button::text(vec2(CARD_W, 30.0), "Close")
-            .use_style(&STYLE)
-            .on_click(FabricatorMessages::Close);
+        let close = Button::text(vec2(CARD_W, 30.0), "Close").on_click(FabricatorMessages::Close);
 
         let mut inventory: Vec<Box<dyn Widget<FabricatorMessages>>> = Vec::new();
         inventory.push(Box::new(
-            Label::new("RESOURCES")
-                .font(font_small_bold, app)
-                .color(STYLE.text),
+            Label::new("RESOURCES", font_small_bold, &app.renderer).color(STYLE.text),
         ));
 
         for r in Resource::ALL {
@@ -137,20 +138,18 @@ impl FabricatorUi {
                         INVENTORY_W,
                         app,
                     ),
-                    ProgressBar::new(vec2(INVENTORY_W, 4.0))
-                        .use_style(&STYLE)
-                        .progress(amt / cap),
+                    ProgressBar::new(vec2(INVENTORY_W, 4.0)).progress(amt / cap),
                 )
                 .padding(Vec2::zeros())
                 .gap(2.0),
             ));
         }
 
-        inventory.push(Box::new(HRule::new(STYLE.border_subtle, 1.0, INVENTORY_W)));
         inventory.push(Box::new(
-            Label::new("PARTS")
-                .font(font_small_bold, app)
-                .color(STYLE.text),
+            Rule::horizontal(INVENTORY_W).color(STYLE.border_subtle),
+        ));
+        inventory.push(Box::new(
+            Label::new("PARTS", font_small_bold, &app.renderer).color(STYLE.text),
         ));
 
         for part in registry.all() {
@@ -180,10 +179,10 @@ impl FabricatorUi {
         ));
 
         let children: Vec<Box<dyn Widget<FabricatorMessages>>> = vec![
-            Box::new(Label::new("FABRICATOR").font(font_small_bold, app)),
-            Box::new(HRule::new(STYLE.border, 1.0, CARD_W)),
+            Box::new(Label::new("FABRICATOR", font_small_bold, &app.renderer)),
+            Box::new(Rule::horizontal(CARD_W)),
             Box::new(Container::new(vec![inventory_bar, parts]).flow(Flow::Horizontal)),
-            Box::new(HRule::new(STYLE.border, 1.0, CARD_W)),
+            Box::new(Rule::horizontal(CARD_W)),
             Box::new(close),
         ];
 
@@ -195,7 +194,7 @@ impl FabricatorUi {
                 .padding(vec2(8.0, 8.0)),
         ))
         .shown(true);
-        self.modal.reposition(app);
+        layout(app, &mut self.modal);
     }
 
     fn build_card(
@@ -228,18 +227,14 @@ impl FabricatorUi {
         let desc_lines: Vec<Box<dyn Widget<FabricatorMessages>>> = wrap(&part.desc, INNER_W, &f)
             .into_iter()
             .map(|l| {
-                Box::new(Label::new(l).font(font, app).color(text_color)) as Box<dyn Widget<_>>
+                Box::new(Label::new(l, font, &app.renderer).color(text_color)) as Box<dyn Widget<_>>
             })
             .collect();
 
         let mut widgets: Vec<Box<dyn Widget<FabricatorMessages>>> = vec![
-            Box::new(
-                Label::new(part.name.clone())
-                    .font(font_bold, app)
-                    .color(text_color),
-            ),
+            Box::new(Label::new(part.name.clone(), font_bold, &app.renderer).color(text_color)),
             Box::new(Container::new(desc_lines).padding(Vec2::zeros()).gap(0.0)),
-            Box::new(HRule::new(STYLE.border, 1.0, INNER_W)),
+            Box::new(Rule::horizontal(INNER_W)),
         ];
 
         let mut inputs_rows: Vec<Box<dyn Widget<FabricatorMessages>>> = vec![];
@@ -271,7 +266,7 @@ impl FabricatorUi {
                     format!("{:.0} port", line.need)
                 }
             };
-            inputs_rows.push(Box::new(Label::new(text).font(font, app).color(
+            inputs_rows.push(Box::new(Label::new(text, font, &app.renderer).color(
                 if line.have >= line.need {
                     STYLE.text
                 } else {
@@ -281,9 +276,12 @@ impl FabricatorUi {
         }
 
         inputs_rows.push(Box::new(
-            Label::new(format!("{:.0} kWh Energy", part.cost.energy_joules / 3.6e6))
-                .font(font, app)
-                .color(STYLE.text),
+            Label::new(
+                format!("{:.0} kWh Energy", part.cost.energy_joules / 3.6e6),
+                font,
+                &app.renderer,
+            )
+            .color(STYLE.text),
         ));
         widgets.push(Box::new(section("INPUTS", inputs_rows, &font_bold, app)));
 
@@ -291,9 +289,12 @@ impl FabricatorUi {
             let mut rows: Vec<Box<dyn Widget<FabricatorMessages>>> = vec![];
             for (byproduct, amt) in byproducts {
                 rows.push(Box::new(
-                    Label::new(format!("+{:.0} kg {}", amt, byproduct.long_name()))
-                        .font(font, app)
-                        .color(STYLE.text),
+                    Label::new(
+                        format!("+{:.0} kg {}", amt, byproduct.long_name()),
+                        font,
+                        &app.renderer,
+                    )
+                    .color(STYLE.text),
                 ));
             }
             widgets.push(Box::new(section("BYPRODUCTS", rows, &font_bold, app)));
@@ -301,13 +302,12 @@ impl FabricatorUi {
 
         widgets.push(Box::new(
             Button::text(vec2(280.0, 30.0), "BUILD")
-                .use_style(&STYLE)
                 .active(affordable)
                 .on_click(FabricatorMessages::Build(id)),
         ));
 
         Container::new(widgets)
-            .fixed_width(vec2(300.0, 0.0))
+            .fixed_width(300.0)
             .background_color(STYLE.surface)
             .border(STYLE.border, 1.0)
     }
@@ -324,9 +324,7 @@ fn section(
     app: &App,
 ) -> Container<FabricatorMessages> {
     let mut children: Vec<Box<dyn Widget<FabricatorMessages>>> = vec![Box::new(
-        Label::new(title)
-            .font(*font_bold, app)
-            .color(STYLE.text_secondary),
+        Label::new(title, *font_bold, &app.renderer).color(STYLE.text_secondary),
     )];
     children.extend(rows);
     Container::new(children).padding(Vec2::zeros()).gap(2.0)
