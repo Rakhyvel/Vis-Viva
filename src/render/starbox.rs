@@ -1,24 +1,27 @@
 use apricot::{
-    app::App,
-    opengl::{Buffer, Vao},
+    error::Error,
+    opengl::{DrawOptions, Primitive, RawMesh},
+    render::{assets::ProgramId, RenderContext},
 };
 use nalgebra_glm::Vec3;
 
 pub struct Starbox {
-    vao: Vao,
-    vbo: Buffer<f32>,
-    num_stars: i32,
+    mesh: RawMesh,
+    program: ProgramId,
 }
 
 impl Starbox {
+    // TODO: Load it from the star csv that flight-sim has. Maybe choose a random star in there to be the game's sun, offset everything by it
     /// Create a starbox
-    ///
-    /// - `num_stars`: Number of stars, 10k is a good number
-    /// - `ecliptic_normal`: Normal of the ecliptic plane
-    /// - `galactic_concentration`: 0.0 = uniform, 1.0 = fully in plane
-    pub fn new(num_stars: usize, ecliptic_normal: Vec3, galactic_concentration: f32) -> Self {
+    pub fn new(
+        renderer: &RenderContext,
+        num_stars: usize,
+        ecliptic_normal: Vec3,
+        galactic_concentration: f32,
+    ) -> Result<Self, Error> {
         use rand::Rng;
         let mut rng = rand::thread_rng();
+        let normal = ecliptic_normal.normalize();
 
         let mut data: Vec<f32> = Vec::with_capacity(num_stars * 4);
         for _ in 0..num_stars {
@@ -29,7 +32,6 @@ impl Starbox {
             let mut dir = nalgebra_glm::vec3(x, y, z);
 
             // Bias toward the ecliptic
-            let normal = ecliptic_normal.normalize();
             let along_normal = dir.dot(&normal);
             dir -= normal * along_normal * galactic_concentration;
             let dir = dir.normalize();
@@ -42,59 +44,35 @@ impl Starbox {
             data.extend_from_slice(&[dir.x, dir.y, dir.z, brightness]);
         }
 
-        let vao = Vao::gen();
-        let vbo = Buffer::<f32>::gen(gl::ARRAY_BUFFER);
-
-        unsafe {
-            gl::BindVertexArray(vao.id);
-        }
-        vbo.set_data(&data);
-        vao.set_custom(0, 4, 4, 0);
-        vbo.unbind();
-
-        Self {
-            vao,
-            vbo,
-            num_stars: num_stars as i32,
-        }
+        Ok(Self {
+            mesh: RawMesh::new(&data, &[3, 1], Primitive::Points),
+            program: renderer.add_program_from_source(
+                include_str!("../shaders/starbox.vert"),
+                include_str!("../shaders/starbox.frag"),
+                None,
+            )?,
+        })
     }
 
-    pub fn draw(&self, app: &App) {
-        let (view, proj) = app.renderer.camera.borrow().view_proj_matrices();
-        app.renderer.set_program(Some("starbox"));
+    pub fn draw(&self, renderer: &RenderContext) {
+        let view_proj = renderer.camera_view_proj();
+        renderer
+            .uniform(self.program, "u_view_matrix")
+            .set_mat4(&view_proj.view);
+        renderer
+            .uniform(self.program, "u_proj_matrix")
+            .set_mat4(&view_proj.proj);
 
-        // Strip translation from view matrix
-        let mut view_no_translate = view;
-        view_no_translate[(0, 3)] = 0.0;
-        view_no_translate[(1, 3)] = 0.0;
-        view_no_translate[(2, 3)] = 0.0;
-
-        unsafe {
-            gl::Enable(gl::PROGRAM_POINT_SIZE);
-            gl::Disable(gl::DEPTH_TEST);
-            gl::Disable(gl::CULL_FACE);
-
-            gl::BindVertexArray(self.vao.id);
-            self.vbo.bind();
-            gl::EnableVertexAttribArray(0);
-            gl::VertexAttribPointer(
-                0,
-                4,
-                gl::FLOAT,
-                gl::FALSE,
-                (4 * std::mem::size_of::<f32>()) as i32,
-                std::ptr::null(),
-            );
-
-            let u_view = app.renderer.get_program_uniform("view").unwrap();
-            let u_proj = app.renderer.get_program_uniform("projection").unwrap();
-            gl::UniformMatrix4fv(u_view.id, 1, gl::FALSE, &view_no_translate.columns(0, 4)[0]);
-            gl::UniformMatrix4fv(u_proj.id, 1, gl::FALSE, &proj.columns(0, 4)[0]);
-
-            gl::DrawArrays(gl::POINTS, 0, self.num_stars);
-
-            gl::Enable(gl::DEPTH_TEST);
-            gl::Enable(gl::CULL_FACE);
-        }
+        renderer.draw_raw(
+            &self.mesh,
+            self.program,
+            &DrawOptions {
+                depth_test: false,
+                depth_write: false,
+                culling: false,
+                shader_point_size: true,
+                ..Default::default()
+            },
+        );
     }
 }

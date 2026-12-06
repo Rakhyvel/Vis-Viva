@@ -1,6 +1,7 @@
 use apricot::{
     app::App,
     camera::floating_origin::FloatingOrigin,
+    error::Error,
     model_set::{Model, ModelSet},
     render::{
         assets::{MeshId, TextureId},
@@ -34,13 +35,12 @@ pub struct SceneObject {
 }
 
 impl SceneRenderer {
-    pub fn new(models: ModelSet<Entity>) -> Self {
-        Self {
-            light: DirectionalLight::new(vec3(0.0, 0.0, 1.0), 2048)
-                .expect("couldn't create the directional light"), // very rare
+    pub fn new(models: ModelSet<Entity>, renderer: &RenderContext) -> Result<Self, Error> {
+        Ok(Self {
+            light: DirectionalLight::new(vec3(0.0, 0.0, 1.0), 2048)?,
             models,
-            starbox: Starbox::new(9000, vec3(1.0, 2.0, 4.0), 0.4),
-        }
+            starbox: Starbox::new(renderer, 9000, vec3(1.0, 2.0, 4.0), 0.4)?,
+        })
     }
 
     pub fn models_mut(&mut self) -> &mut ModelSet<Entity> {
@@ -58,7 +58,7 @@ impl SceneRenderer {
             .shadow_pass(&mut self.light, |pass| self.models.draw_shadows(pass));
 
         app.renderer.clear(vec4(0.01, 0.01, 0.01, 1.0));
-        self.starbox.draw(app);
+        self.starbox.draw(&app.renderer);
         draw_dots(world, rig, app);
         self.models.draw(&app.renderer);
         draw_line_paths(world, rig.origin(), app);

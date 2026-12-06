@@ -1,8 +1,8 @@
 #version 330 core
 
-in float vBrightness;
-out vec4 Color;
+in float v_brightness;
+out vec4 f_color;
 
 void main() {
-    Color = vec4(vec3(vBrightness), vBrightness);
+    f_color = vec4(vec3(v_brightness), v_brightness);
 }

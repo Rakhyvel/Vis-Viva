@@ -1,19 +1,17 @@
 #version 330 core
 
-layout (location = 0) in vec4 aPos;
+layout(location = 0) in vec3 a_dir;
+layout(location = 1) in float a_brightness;
 
-uniform mat4 view;
-uniform mat4 projection;
+uniform mat4 u_view_matrix;
+uniform mat4 u_proj_matrix;
 
-out float vBrightness;
+out float v_brightness;
 
 void main() {
-    vBrightness = aPos.w;
-    // Remove translation from view matrix so stars are infinitely far
-    vec4 world_dir = vec4(aPos.xyz, 0.0);
-    gl_Position = projection * view * world_dir;
-    // Force to far plane
-    gl_Position = projection * view * vec4(aPos.xyz, 0.0);
-    // Make stars render as points
-    gl_PointSize = aPos.w * 1.5;
+    v_brightness = a_brightness;
+    // draw the stars infinitely far, all the way back on the far plane
+    vec4 clip = u_proj_matrix * u_view_matrix * vec4(a_dir, 0.0);
+    gl_Position = clip.xyww;
+    gl_PointSize = a_brightness * 1.5;
 }
