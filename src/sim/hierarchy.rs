@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 
-use apricot::high_precision::WorldPosition;
 ///! Positions and celestial ancestry
 use hecs::{Entity, World};
 use nalgebra_glm::{vec3, DVec3};
 
 use crate::{
     astro::{epoch::EphemerisTime, state::State, units::SUN_MU},
-    sim::{bodies::Body, docking::Docking},
+    sim::{bodies::Body, docking::Docking, world_position::WorldPosition},
 };
 
 /// Component relating an entity to a parent body

@@ -1,4 +1,4 @@
-use apricot::tri::Tri;
+use apricot::geometry::tri::Tri;
 use hecs::Entity;
 use nalgebra_glm::DVec3;
 

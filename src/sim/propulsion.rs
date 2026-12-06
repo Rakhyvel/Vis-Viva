@@ -1,4 +1,3 @@
-use apricot::high_precision::WorldPosition;
 ///! Rocket equation (it's a beautiful thing)
 use hecs::{Entity, World};
 use nalgebra_glm::{vec3, DVec3};
@@ -9,6 +8,7 @@ use crate::{
         hierarchy::{Named, ParentBody},
         mission::Command,
         resources::{station_resource_totals, stored_mass_kg, take_resource, Resource},
+        world_position::WorldPosition,
     },
 };
 

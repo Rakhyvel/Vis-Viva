@@ -1,4 +1,3 @@
-use apricot::high_precision::WorldPosition;
 use hecs::{Entity, World};
 
 ///! Stored quantities
@@ -14,6 +13,7 @@ use crate::{
         industry::Factory,
         life_support::{Station, O2_PER_CREW_DAY, WATER_PER_CREW_DAY},
         transfer::transfer_flow,
+        world_position::WorldPosition,
     },
 };
 
