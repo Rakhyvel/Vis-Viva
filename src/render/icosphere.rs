@@ -1,20 +1,16 @@
 use std::collections::HashMap;
 use std::f32::consts::PI;
 
-use apricot::tri::Tri;
-use nalgebra_glm::Vec3;
+use apricot::geometry::tri::Tri;
+use apricot::mesh::{MeshData, Vertex};
+use nalgebra_glm::{vec2, Vec3};
 
 pub struct IcosphereMesh {
-    pub positions: Vec<f32>,
-    pub normals: Vec<f32>,
-    pub uvs: Vec<f32>,
-    pub indices: Vec<u32>,
+    pub mesh_data: MeshData,
     pub tile_tris: Vec<Tri>,
 }
 
-/// Generate a flat-shaded icosphere. Each face gets 3 unique vertices so
-/// normals are per-face (giving the low-poly look) and UVs are sampled from
-/// the face centroid (no seam distortion).
+/// Generate a flat-shaded icosphere
 pub fn generate(subdivisions: u32) -> IcosphereMesh {
     let mut verts = base_vertices();
     let mut faces = base_faces();
@@ -24,9 +20,7 @@ pub fn generate(subdivisions: u32) -> IcosphereMesh {
     }
 
     let n = faces.len();
-    let mut positions = Vec::with_capacity(n * 9);
-    let mut normals = Vec::with_capacity(n * 9);
-    let mut uvs = Vec::with_capacity(n * 9);
+    let mut vertices = Vec::with_capacity(n);
     let mut indices = Vec::with_capacity(n * 3);
     let mut tile_tris = Vec::with_capacity(faces.len());
 
@@ -48,21 +42,18 @@ pub fn generate(subdivisions: u32) -> IcosphereMesh {
         let (u, v) = sphere_uv(norm);
 
         for vert in [a, b, c] {
-            positions.extend_from_slice(&vert);
-            normals.extend_from_slice(&norm);
-            uvs.push(u);
-            uvs.push(v);
-            uvs.push(0.0);
+            vertices.push(Vertex {
+                position: vert.into(),
+                normal: norm.into(),
+                uv: vec2(u, v),
+            });
         }
 
         tile_tris.push(Tri::new(Vec3::from(a), Vec3::from(b), Vec3::from(c)));
     }
 
     IcosphereMesh {
-        positions,
-        normals,
-        uvs,
-        indices,
+        mesh_data: MeshData { vertices, indices },
         tile_tris,
     }
 }

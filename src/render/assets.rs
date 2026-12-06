@@ -1,9 +1,6 @@
-use apricot::{opengl::create_program, render_core::RenderContext};
+use apricot::{opengl::create_program, render::RenderContext};
 
-use crate::{
-    render::{icosphere, polygon},
-    sim::bodies::TileSets,
-};
+use crate::{render::icosphere, sim::bodies::TileSets};
 
 /// Object file data, used for meshes
 pub const QUAD_XY_DATA: &[u8] = include_bytes!("../../res/quad-xy.obj");
@@ -76,49 +73,13 @@ pub fn load_assets(renderer: &RenderContext) -> TileSets {
     renderer.add_mesh_from_obj(CONE_DATA, Some("cone"));
     renderer.add_mesh_from_obj(CUBE_DATA, Some("cube"));
 
+    // TODO: These should return MeshDatas
     let ico_20 = icosphere::generate(0); // 20-face icosphere for dwarf bodies
     let ico_80 = icosphere::generate(1); // 80-face icosphere for mars-like sub-earths
     let ico_320 = icosphere::generate(2); // 320-face icosphere for large rocky bodies
-    renderer.add_mesh_from_verts(
-        ico_20.indices.clone(),
-        vec![&ico_20.positions, &ico_20.normals, &ico_20.uvs],
-        Some("ico-20"),
-    );
-    renderer.add_mesh_from_verts(
-        ico_80.indices.clone(),
-        vec![&ico_80.positions, &ico_80.normals, &ico_80.uvs],
-        Some("ico-80"),
-    );
-    renderer.add_mesh_from_verts(
-        ico_320.indices.clone(),
-        vec![&ico_320.positions, &ico_320.normals, &ico_320.uvs],
-        Some("ico-320"),
-    );
-
-    for (i, name) in ["triangle", "square", "pentagon", "hexagon"]
-        .iter()
-        .enumerate()
-    {
-        let sides = i + 3;
-        let (indices, pos, normals, uvs) = polygon::ngon_mesh(sides as u32);
-        renderer.add_mesh_from_verts(indices, vec![&pos, &normals, &uvs], Some(name));
-    }
-
-    for (i, name) in [
-        "triangle-outline",
-        "square-outline",
-        "pentagon-outline",
-        "hexagon-outline",
-        "septagon-outline",
-        "octagon-outline",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let sides = i + 3;
-        let (indices, pos, normals, uvs) = polygon::ngon_ring_mesh(sides as u32, 0.875);
-        renderer.add_mesh_from_verts(indices, vec![&pos, &normals, &uvs], Some(name));
-    }
+    renderer.add_mesh_data(ico_20.mesh_data, Some("ico-20"));
+    renderer.add_mesh_data(ico_80.mesh_data, Some("ico-80"));
+    renderer.add_mesh_data(ico_320.mesh_data, Some("ico-320"));
 
     // Setup the texture manager
     renderer.add_texture_from_png("res/sun.png", Some("sun"));

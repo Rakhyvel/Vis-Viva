@@ -285,10 +285,6 @@ impl<Msg: Clone + 'static> Widget<Msg> for PorkchopPicker<Msg> {
 
         let (i, j) = self.optimum.get();
         let optimum_c = self.cell_center(i, j);
-        let diamond = app
-            .renderer
-            .get_mesh_id_from_name("square-outline")
-            .unwrap();
         app.renderer
             .fill_poly(optimum_c, 4, 7.0, FRAC_PI_4, vec4(0.0, 0.0, 0.0, 0.7));
 

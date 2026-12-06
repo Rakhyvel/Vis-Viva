@@ -3,8 +3,6 @@ use std::f64::consts::PI;
 use apricot::{
     app::App,
     camera::{Camera, ProjectionKind},
-    high_precision::{self, WorldPosition},
-    ray::Ray,
 };
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, vec3, vec4, DVec3, Vec2};
