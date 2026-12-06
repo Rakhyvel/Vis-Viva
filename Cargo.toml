@@ -7,9 +7,13 @@ edition = "2021"
 
 [dependencies]
 apricot = { path = "../apricot" }
-sdl2 = { version = "0.34.5", features = ["bundled", "ttf", "mixer"], default-features = false }
+sdl2 = { version = "0.34.5", features = [
+    "bundled",
+    "ttf",
+    "mixer",
+], default-features = false }
 gl = "*"
-nalgebra-glm = "*"
+nalgebra-glm = "0.19.0" # this has to match apricot otherwise we'll get weird compile errors
 hecs = "0.10.5" # do not use 0.11.0
 
 # For reading in textures

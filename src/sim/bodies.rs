@@ -108,7 +108,7 @@ impl TileMap {
     /// Surface position offset for a tile, scaled to the body radius
     pub fn tile_offset(&self, index: u32, radius: f64) -> DVec3 {
         let t = self.tris[index as usize];
-        let dir: DVec3 = nalgebra_glm::convert(((t.v0() + t.v1() + t.v2()) / 3.0).normalize());
+        let dir: DVec3 = ((t.v0() + t.v1() + t.v2()) / 3.0_f32).normalize().cast();
         dir * radius
     }
 }
