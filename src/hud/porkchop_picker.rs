@@ -1,4 +1,4 @@
-use std::{cell::Cell, f32::consts::FRAC_PI_4, marker::PhantomData, rc::Rc};
+use std::{cell::Cell, marker::PhantomData, rc::Rc};
 
 use apricot::{
     app::App, geometry::rectangle::Rectangle, input::MouseButton, render::assets::TextureId,
@@ -285,8 +285,14 @@ impl<Msg: Clone + 'static> Widget<Msg> for PorkchopPicker<Msg> {
 
         let (i, j) = self.optimum.get();
         let optimum_c = self.cell_center(i, j);
-        app.renderer
-            .fill_poly(optimum_c, 4, 7.0, FRAC_PI_4, vec4(0.0, 0.0, 0.0, 0.7));
+        app.renderer.draw_poly(
+            optimum_c,
+            4,
+            7.0,
+            0.0,
+            7.0 * 0.125,
+            vec4(0.0, 0.0, 0.0, 0.7),
+        );
 
         let (i, j) = self.selected.get();
         let c = self.cell_center(i, j);

@@ -1,7 +1,6 @@
 use apricot::{
     app::App,
     camera::floating_origin::FloatingOrigin,
-    geometry::rectangle::Rectangle,
     model_set::{Model, ModelSet},
     render::{
         assets::{MeshId, TextureId},
@@ -11,7 +10,7 @@ use apricot::{
     },
 };
 use hecs::{Entity, World};
-use nalgebra_glm::{vec2, vec3, vec4, DVec3, Vec3};
+use nalgebra_glm::{vec3, vec4, DVec3, Mat4, Vec3};
 
 use crate::{
     render::{camera::CameraRig, starbox::Starbox},
@@ -22,7 +21,7 @@ use crate::{
 };
 
 pub struct SceneRenderer {
-    /// The sun's light source
+    /// the ghulith cannot awaken without your light
     light: DirectionalLight,
     models: ModelSet<Entity>,
     starbox: Starbox,
@@ -50,9 +49,9 @@ impl SceneRenderer {
 
     /// Draw that splish yo
     pub fn render(&mut self, world: &mut World, rig: &CameraRig, app: &App) {
-        app.renderer.set_camera(rig.camera().inner);
+        app.renderer.set_camera(*rig.camera());
 
-        let to_sun = -nalgebra_glm::convert::<DVec3, Vec3>(rig.world_pos());
+        let to_sun = rig.origin().relative(DVec3::zeros()); // the sun is at the world origin
         self.light.cascades.set_direction(to_sun.normalize());
         app.renderer.set_light(Some(&self.light));
         app.renderer
@@ -62,11 +61,11 @@ impl SceneRenderer {
         self.starbox.draw(app);
         draw_dots(world, rig, app);
         self.models.draw(&app.renderer);
-        draw_line_paths(world, rig.world_pos(), app);
+        draw_line_paths(world, rig.origin(), app);
     }
 
-    pub fn sync_models(&mut self, world: &World, camera_pos: DVec3) {
-        let origin = FloatingOrigin::new(camera_pos);
+    /// Move all the models so that their position is relative to the floating origin
+    pub fn sync_models(&mut self, world: &World, origin: FloatingOrigin) {
         for (entity, (world_pos, scene_obj)) in
             world.query::<(&WorldPosition, &SceneObject)>().iter()
         {
@@ -77,49 +76,49 @@ impl SceneRenderer {
     }
 }
 
-fn draw_line_paths(world: &World, camera_pos: DVec3, app: &App) {
-    let origin = FloatingOrigin::new(camera_pos);
+fn draw_line_paths(world: &World, origin: FloatingOrigin, app: &App) {
     for (_entity, (path, world_pos)) in world.query::<(&LinePath, &WorldPosition)>().iter() {
-        let transform = nalgebra_glm::translation(&origin.relative(world_pos.pos));
-        app.renderer.draw_line_path(path, transform);
+        app.renderer
+            .draw_line_path(path, origin.transform(world_pos.pos, Mat4::identity()));
     }
 }
 
+/// Draw all the models that are too small to be seen as their model as dots, so that they're still visible
 fn draw_dots(world: &World, rig: &CameraRig, app: &App) {
-    for (entity, (world_pos, scene_obj)) in world
+    const SMALL_DOT_RADIUS: f32 = 2.0;
+
+    for (entity, (world_pos, _scene_obj)) in world
         .query::<hecs::Without<(&WorldPosition, &SceneObject), &SurfaceTile>>()
         .iter()
     {
-        let relative_pos = world_pos.pos - rig.world_pos();
-        if let Some(screen) = rig.world_to_screen(relative_pos, app) {
-            let rect = Rectangle {
-                pos: screen,
-                size: vec2(2.0, 2.0),
-            };
-            let radius = world
-                .get::<&Body>(entity)
-                .map(|b| b.body_radius)
-                .unwrap_or(0.0);
+        let Some(screen) = rig.world_to_screen(world_pos.pos, app) else {
+            continue;
+        };
+        let radius = world.get::<&Body>(entity).map_or(0.0, |b| b.body_radius);
 
-            if rig.apparent_radius_px(radius, relative_pos.norm(), app) < 2.0
-                && !is_occluded(world, rig.world_pos(), entity, relative_pos)
-            {
-                app.renderer.fill_rect(rect, vec4(1.0, 1.0, 1.0, 1.0));
-            }
+        let small_apparent_size =
+            rig.apparent_radius_px(radius, world_pos.pos, app) < SMALL_DOT_RADIUS;
+        let occluded_by_something_else = is_occluded(world, rig.world_pos(), entity, world_pos.pos);
+
+        if small_apparent_size && !occluded_by_something_else {
+            app.renderer
+                .fill_circle(screen, SMALL_DOT_RADIUS, vec4(1.0, 1.0, 1.0, 1.0));
         }
     }
 }
 
-pub fn is_occluded(world: &World, camera_pos: DVec3, entity: Entity, relative_pos: DVec3) -> bool {
-    let dist = relative_pos.norm();
-    let dir = relative_pos / dist;
+/// Determines if there is anything in the `world` that occludes `entity` at `target` when looking from `eye`
+pub fn is_occluded(world: &World, eye: DVec3, entity: Entity, target: DVec3) -> bool {
+    let to_target = target - eye;
+    let dist = to_target.norm();
+    let dir = to_target / dist;
 
     for (other, (opos, obody)) in world.query::<(&WorldPosition, &Body)>().iter() {
         if other == entity {
-            continue; // body never occludes itself
+            continue; // a body can never occlude itself
         }
 
-        let c = opos.pos - camera_pos;
+        let c = opos.pos - eye;
         let along = c.dot(&dir);
         if along <= 0.0 || along >= dist {
             continue; // behind camera, or further away than the target

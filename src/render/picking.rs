@@ -2,18 +2,19 @@ use apricot::{
     app::App,
     geometry::{ray::Ray, rectangle::Rectangle, sphere::Sphere},
     input::MouseButton,
-    model_set::Model,
     render::{
         assets::TextureId,
         lines::{LineFade, LinePath, LineStyle},
-        RenderContext,
     },
 };
 use hecs::{Entity, World};
-use nalgebra_glm::{vec2, vec3, vec4, Vec2, Vec3};
+use nalgebra_glm::{vec2, vec4, Mat4, Vec2, Vec3};
 
 use crate::{
-    render::{camera::CameraRig, scene::is_occluded},
+    render::{
+        camera::CameraRig,
+        scene::{is_occluded, SceneObject},
+    },
     sim::{
         bodies::{Body, SurfaceTile, TileMap},
         hierarchy::{Named, ParentBody},
@@ -59,12 +60,7 @@ impl Picker {
         craft.or(tile).or(body)
     }
 
-    pub fn sync_selected_tile(
-        &mut self,
-        world: &World,
-        selected: Option<Entity>,
-        renderer: &RenderContext,
-    ) {
+    pub fn sync_selected_tile(&mut self, world: &World, selected: Option<Entity>) {
         let key = self.selected_tile_key(world, selected);
 
         if key.is_none() {
@@ -73,7 +69,7 @@ impl Picker {
         }
 
         let want = key.and_then(|(b, i)| tile_outline_vertices(world, b, i).map(|v| (b, i, v)));
-        sync_tile_path(&mut self.selected_tile, want, 1.0, renderer);
+        sync_tile_path(&mut self.selected_tile, want, 1.0);
     }
 
     pub fn render(&self, world: &World, rig: &CameraRig, selected: Option<Entity>, app: &App) {
@@ -92,11 +88,13 @@ impl Picker {
             if hovered != selected {
                 let pos = world.get::<&WorldPosition>(hovered).unwrap().pos;
                 let radius = world.get::<&Body>(hovered).map_or(0.0, |b| b.body_radius);
-                let relative_pos = pos - rig.world_pos();
 
-                if let Some(screen_pos) = rig.world_to_screen(relative_pos, app) {
-                    let too_small = rig.apparent_radius_px(radius, relative_pos.norm(), app) < 2.0;
-                    if too_small && !is_occluded(world, rig.world_pos(), hovered, relative_pos) {
+                if let Some(screen_pos) = rig.world_to_screen(pos, app) {
+                    let too_small = rig.apparent_radius_px(radius, pos, app) < 2.0;
+                    let occluded_by_something_else =
+                        is_occluded(world, rig.world_pos(), hovered, pos);
+
+                    if too_small && !occluded_by_something_else {
                         draw_reticle(reticle, screen_pos, app);
                         let named = world.get::<&Named>(hovered).unwrap();
                         app.renderer.draw_text(
@@ -123,28 +121,23 @@ impl Picker {
             return None; // something with higher priority is already hovered
         }
 
-        for (entity, (world_pos, _model)) in world
-            .query::<hecs::Without<(&WorldPosition, &Model), &SurfaceTile>>()
+        for (entity, (world_pos, _scene_obj)) in world
+            .query::<hecs::Without<(&WorldPosition, &SceneObject), &SurfaceTile>>()
             .iter()
         {
             let body = world.get::<&Body>(entity);
             if body.is_ok() != (kind == HoverKind::Body) {
                 continue;
             }
-            let relative_pos = world_pos.pos - rig.world_pos();
-            let Some(screen_pos) = rig.world_to_screen(relative_pos, app) else {
+            let Some(screen_pos) = rig.world_to_screen(world_pos.pos, app) else {
                 continue;
             };
 
             let radius = body.map_or(0.0, |b| b.body_radius);
-            let dist_px = nalgebra_glm::l2_norm(&(screen_pos - app.input.mouse_pos)) as f64;
-            if dist_px
-                < rig
-                    .apparent_radius_px(radius, relative_pos.norm(), app)
-                    .max(16.0)
-            {
+            let dist_px = nalgebra_glm::l2_norm(&(screen_pos - app.input.mouse_pos));
+            if dist_px < rig.apparent_radius_px(radius, world_pos.pos, app).max(16.0) {
                 self.hovered = Some(entity);
-                return take_click(app).then_some(entity);
+                return app.input.take_click().then_some(entity);
             }
         }
         None
@@ -179,7 +172,7 @@ impl Picker {
             }
         }
 
-        sync_tile_path(&mut self.hovered_tile, pick, 0.45, &app.renderer);
+        sync_tile_path(&mut self.hovered_tile, pick, 0.45);
         clicked
     }
 
@@ -211,13 +204,13 @@ impl Picker {
         }
 
         // Is the mouse over the body at all?
-        let center = nalgebra_glm::convert(pos.pos - rig.world_pos()); // in camera space
+        let center = rig.origin().relative(pos.pos); // in camera space
         let sphere = Sphere {
             center,
             radius: body.body_radius as f32,
         };
         let mouse_ray = rig.mouse_ray(app);
-        sphere.raycast(&mouse_ray, 0.0_f32..f32::INFINITY)?; // TODO: I have no idea what range to use here
+        sphere.raycast(&mouse_ray, 0.0_f32..f32::INFINITY)?;
 
         // Nearest tile the ray hits, in the body's unit-sphere space
         let r = body.body_radius as f32 * 1.002;
@@ -227,7 +220,7 @@ impl Picker {
             .iter()
             .enumerate()
             .filter_map(|(i, tri)| {
-                tri.raycast(&local_ray, 0.0_f32..f32::INFINITY) // TODO: I have no idea what range to use here
+                tri.raycast(&local_ray, 0.0_f32..f32::INFINITY)
                     .map(|t| (i, t))
             })
             .min_by(|a, b| a.1.t.total_cmp(&b.1.t))?;
@@ -257,37 +250,27 @@ impl Picker {
     }
 
     fn render_tile_outlines(&self, world: &World, rig: &CameraRig, app: &App) {
-        let view_proj = rig.camera().inner.view_proj(app.renderer.aspect_ratio());
-
         for (body, index, outline) in [&self.selected_tile, &self.hovered_tile]
             .into_iter()
             .flatten()
         {
-            let relative_pos = world.get::<&WorldPosition>(*body).unwrap().pos - rig.world_pos();
-            let d = relative_pos.norm();
+            let body_pos = world.get::<&WorldPosition>(*body).unwrap().pos;
+            let to_body = body_pos - rig.world_pos();
+            let d = to_body.norm();
             let r = world.get::<&Body>(*body).unwrap().body_radius;
             let tile_dir = world
                 .get::<&TileMap>(*body)
                 .unwrap()
                 .tile_offset(*index as u32, 1.0);
 
-            if tile_dir.dot(&(-relative_pos / d)) <= r / d {
-                continue; // tile faces away from the camera
+            if tile_dir.dot(&(-to_body / d)) <= r / d {
+                continue; // tile faces away from the camera, punish it for its insolence
             }
 
             app.renderer
-                .draw_line_path(outline, nalgebra_glm::translation(&relative_pos.cast()));
+                .draw_line_path(outline, rig.origin().transform(body_pos, Mat4::identity()));
         }
     }
-}
-
-/// Claim this frame's left click if nobody else has
-fn take_click(app: &App) -> bool {
-    let clicked = app.input.mouse_clicked(MouseButton::Left) && !app.input.is_click_consumed();
-    if clicked {
-        app.input.consume_click();
-    }
-    clicked
 }
 
 /// The 16 px reticle, centred on `center`
@@ -306,7 +289,6 @@ fn sync_tile_path(
     slot: &mut Option<TileOutline>,
     want: Option<(Entity, usize, Vec<Vec3>)>,
     alpha: f32,
-    renderer: &RenderContext,
 ) {
     let same = match (&*slot, &want) {
         (Some((e, i, _)), Some((ne, ni, _))) => e == ne && i == ni,
@@ -315,10 +297,6 @@ fn sync_tile_path(
     };
     if same {
         return; // same tile as last frame, keep the buffer we already have
-    }
-
-    if let Some((_, _, mut lp)) = slot.take() {
-        // lp.queue_deletion(renderer);
     }
 
     *slot = want.map(|(e, i, v)| {
@@ -341,13 +319,6 @@ fn tile_outline_vertices(world: &World, body: Entity, index: usize) -> Option<Ve
     let (b, tile_map) = q.get()?;
 
     let r = b.body_radius as f32 * 1.002;
-    let corners: [f32; 9] = (*tile_map.tris.get(index)? * r).into();
-
-    let [a, b, c] = corners
-        .chunks_exact(3)
-        .map(|chunk| vec3(chunk[0], chunk[1], chunk[2]))
-        .collect::<Vec<_>>()
-        .try_into()
-        .unwrap();
-    Some(vec![a, b, c, a])
+    let tri = *tile_map.tris.get(index)? * r;
+    Some(vec![tri.v0(), tri.v1(), tri.v2(), tri.v0()])
 }

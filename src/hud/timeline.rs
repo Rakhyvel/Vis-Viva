@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use apricot::{app::App, geometry::rectangle::Rectangle, render::assets::MeshId};
+use apricot::{app::App, geometry::rectangle::Rectangle};
 use nalgebra_glm::{vec2, vec4, Vec2, Vec4};
 
 use crate::{
@@ -324,64 +324,27 @@ impl MarkKind {
         }
     }
 
-    pub fn shape(&self, app: &App) -> (MeshId, f32) {
+    /// pristine theatrics, man
+    pub fn shape(&self) -> (u32, f32) {
         match self {
-            MarkKind::Burn => (
-                // cause its pointy?
-                app.renderer
-                    .get_mesh_id_from_name("square-outline")
-                    .unwrap(),
-                0.0,
-            ),
-            MarkKind::SoiChange => (
-                // special shape
-                app.renderer
-                    .get_mesh_id_from_name("hexagon-outline")
-                    .unwrap(),
-                0.0,
-            ),
-            MarkKind::Launch => (
-                // triangle pointing up
-                app.renderer
-                    .get_mesh_id_from_name("triangle-outline")
-                    .unwrap(),
-                FRAC_PI_2,
-            ),
-            MarkKind::Land => (
-                // triangle pointing down
-                app.renderer
-                    .get_mesh_id_from_name("triangle-outline")
-                    .unwrap(),
-                -FRAC_PI_2,
-            ),
-            MarkKind::Dock => (
-                // I want a better one than this one
-                app.renderer
-                    .get_mesh_id_from_name("triangle-outline")
-                    .unwrap(),
-                PI,
-            ),
-            MarkKind::FactoryComplete => (
-                // like a box
-                app.renderer
-                    .get_mesh_id_from_name("square-outline")
-                    .unwrap(),
-                45.0f32.to_radians(),
-            ),
-            MarkKind::Critical => (
-                // stop-sign
-                app.renderer
-                    .get_mesh_id_from_name("octagon-outline")
-                    .unwrap(),
-                22.5f32.to_radians(),
-            ),
-            MarkKind::Good => (
-                // triangle pointing up
-                app.renderer
-                    .get_mesh_id_from_name("triangle-outline")
-                    .unwrap(),
-                FRAC_PI_2,
-            ),
+            // diamond cause its pointy?
+            MarkKind::Burn => (4, 0.0),
+
+            MarkKind::SoiChange => (6, 0.0),
+
+            MarkKind::Launch => (3, FRAC_PI_2), // triangle pointing up
+            MarkKind::Land => (3, -FRAC_PI_2),  // triangle pointing down
+
+            MarkKind::Dock => (3, PI), // TODO: I want a better one than this one
+
+            // like a box that a factory delivers
+            MarkKind::FactoryComplete => (4, 45.0f32.to_radians()),
+
+            // why you pullin me over man? stop sign? what stop sign?
+            MarkKind::Critical => (8, 22.5f32.to_radians()),
+
+            // TODO: better shape
+            MarkKind::Good => (3, FRAC_PI_2),
         }
     }
 }
@@ -464,12 +427,13 @@ impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
                 },
             );
             app.renderer.fill_rect(event_tick, color);
-            let (mesh_id, rotation) = timeline_event.kind.shape(app);
-            app.renderer.fill_poly(
+            let (sides, rotation) = timeline_event.kind.shape();
+            app.renderer.draw_poly(
                 vec2(event_tick.pos.x + 1.0, event_tick.pos.y - 10.0),
-                3, // TODO: Make it take the poly desc from the event kind!
+                sides,
                 8.5,
                 rotation,
+                8.5 * 0.125, // give 'em a little girth
                 color,
             );
         }

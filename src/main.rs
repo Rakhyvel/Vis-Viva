@@ -21,6 +21,6 @@ fn main() -> Result<(), Error> {
             window_size: I32Vec2::new(1536, 864),
             ..Default::default()
         },
-        |app| Ok(Gameplay::new(app)),
+        Gameplay::new,
     )
 }

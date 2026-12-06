@@ -1,9 +1,6 @@
 use std::{collections::HashMap, f64::consts::PI};
 
-use apricot::render::{
-    lines::{LineFade, LinePath, LineStyle},
-    RenderContext,
-};
+use apricot::render::lines::{LineFade, LinePath, LineStyle};
 use hecs::{Entity, World};
 use nalgebra_glm::{DVec3, Vec3};
 
@@ -102,12 +99,12 @@ pub fn style_orbit_lines(
 
         let camera_dist = (pos_map.get(&closest_body).unwrap() - camera_pos).norm();
 
-        // fade if:
+        // fade if ...
         let fade_orbit = if assoc_entity == assoc_planet {
-            // I'm a planet, and camera is close to me
+            // ... I'm a planet, and camera is close to me
             camera_dist < closest_planet_soi
         } else {
-            // I'm a moon/craft, and camera is close to a planet thats not mine
+            // ... I'm a moon/craft, and camera is close to a planet thats not mine
             closest_planet != assoc_planet && closest_dist < closest_planet_soi
         };
 
@@ -152,18 +149,14 @@ pub struct AssociatedEntity {
 
 pub fn replace_line_path(
     world: &mut World,
-    renderer: &RenderContext,
     craft_entity: Entity,
     new_line_path: Option<(WorldPosition, ParentBody, LinePath, AssociatedEntity)>,
 ) {
     let old_line_path = world.get::<&Craft>(craft_entity).unwrap().line_path_entity;
 
+    // TODO: Do LinePath::set_points which is a bit cheaper than making a new LinePath, though it doesn't really matter
     if let Some(old) = old_line_path {
-        {
-            let mut line_path = world.get::<&mut LinePath>(old).unwrap();
-            // line_path.queue_deletion(renderer); // TODO: Is this still needed? or does it get RAII'd
-        }
-        world.despawn(old).ok();
+        world.despawn(old).expect("orbit line is alive");
     }
 
     let new_entity = new_line_path.map(|components| world.spawn(components));
@@ -173,14 +166,9 @@ pub fn replace_line_path(
         .line_path_entity = new_entity;
 }
 
-pub fn redraw_orbit(
-    world: &mut World,
-    renderer: &RenderContext,
-    craft: Entity,
-    soi_radius: Option<f64>,
-) {
+pub fn redraw_orbit(world: &mut World, craft: Entity, soi_radius: Option<f64>) {
     let line = orbit_line(world, craft, soi_radius);
-    replace_line_path(world, renderer, craft, Some(line));
+    replace_line_path(world, craft, Some(line));
 }
 
 fn orbit_line(
@@ -195,19 +183,14 @@ fn orbit_line(
 
     let high_precision_vertices: Vec<DVec3> = state
         .generate_orbit_vertices(8192, parent_mu, soi_radius)
-        .unwrap_or(vec![]);
+        .unwrap_or_default();
 
     let vertices: Vec<Vec3> = high_precision_vertices.iter().map(|v| v.cast()).collect();
 
     (
         WorldPosition { pos: parent_pos },
         ParentBody { id: parent },
-        LinePath::new(
-            &vertices,
-            LineStyle {
-                ..Default::default()
-            },
-        ),
+        LinePath::new(&vertices, LineStyle::default()),
         AssociatedEntity { associate: craft },
     )
 }

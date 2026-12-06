@@ -4,6 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use apricot::{
     app::{App, Scene},
+    error::Error,
     model_set::ModelSet,
 };
 use hecs::Entity;
@@ -199,16 +200,20 @@ impl Scene for Gameplay {
         self.rig.update(focus, self.selection.changed_at, app);
 
         let selected = self.selection.selected_entity();
-        self.picker
-            .sync_selected_tile(self.sim.world(), selected, &app.renderer);
+        self.picker.sync_selected_tile(self.sim.world(), selected);
 
         let highlighted = selected.filter(|_| !self.rig.is_animating(app.seconds as f64));
-        let camera_pos = self.rig.world_pos();
         let sun = self.selection.bodies[0];
         let now = self.sim.clock().now();
-        style_orbit_lines(self.sim.world_mut(), camera_pos, highlighted, sun, now);
+        style_orbit_lines(
+            self.sim.world_mut(),
+            self.rig.world_pos(),
+            highlighted,
+            sun,
+            now,
+        );
 
-        self.scene.sync_models(self.sim.world(), camera_pos);
+        self.scene.sync_models(self.sim.world(), self.rig.origin());
 
         let marks = timeline::build_marks(&self.sim);
         self.footer.set_marks(marks);
@@ -240,8 +245,8 @@ impl Scene for Gameplay {
 
 impl Gameplay {
     /// Constructs a new Gameplay struct with everything setup
-    pub fn new(app: &App) -> Self {
-        let tile_sets = load_assets(&app.renderer);
+    pub fn new(app: &App) -> Result<Self, Error> {
+        let tile_sets = load_assets(&app.renderer)?;
         let parts = PartRegistry::load_from_dir("res/parts");
         let NewGame {
             mut world,
@@ -262,7 +267,7 @@ impl Gameplay {
 
         for &craft in &crafts {
             attach_craft_model(&mut world, &app.renderer, &mut models, craft);
-            redraw_orbit(&mut world, &app.renderer, craft, None);
+            redraw_orbit(&mut world, craft, None);
         }
 
         let mut selection = SelectionState::new(crafts, bodies, vec![]);
@@ -295,7 +300,7 @@ impl Gameplay {
 
         retval.sync_panel(false, app);
 
-        retval
+        Ok(retval)
     }
 
     fn handle_tab(&mut self, app: &App) {
@@ -333,10 +338,10 @@ impl Gameplay {
         for effect in self.sim.drain_effects() {
             match effect {
                 SimEffect::OrbitChanged { craft, soi_radius } => {
-                    redraw_orbit(self.sim.world_mut(), &app.renderer, craft, soi_radius);
+                    redraw_orbit(self.sim.world_mut(), craft, soi_radius);
                 }
                 SimEffect::OrbitCleared { craft } => {
-                    replace_line_path(self.sim.world_mut(), &app.renderer, craft, None);
+                    replace_line_path(self.sim.world_mut(), craft, None);
                     self.sim.world_mut().remove_one::<State>(craft).ok();
                 }
                 SimEffect::CraftSpawned { craft } => {

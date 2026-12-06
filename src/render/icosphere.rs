@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 
 use apricot::geometry::tri::Tri;
 use apricot::mesh::{MeshData, Vertex};
-use nalgebra_glm::{vec2, Vec3};
+use nalgebra_glm::vec2;
 
 pub struct IcosphereMesh {
     pub mesh_data: MeshData,
@@ -20,9 +20,8 @@ pub fn generate(subdivisions: u32) -> IcosphereMesh {
     }
 
     let n = faces.len();
-    let mut vertices = Vec::with_capacity(n);
+    let mut vertices = Vec::with_capacity(n * 3);
     let mut indices = Vec::with_capacity(n * 3);
-    let mut tile_tris = Vec::with_capacity(faces.len());
 
     for (i, face) in faces.iter().enumerate() {
         let a = verts[face[0] as usize];
@@ -48,12 +47,13 @@ pub fn generate(subdivisions: u32) -> IcosphereMesh {
                 uv: vec2(u, v),
             });
         }
-
-        tile_tris.push(Tri::new(Vec3::from(a), Vec3::from(b), Vec3::from(c)));
     }
 
+    let mesh_data = MeshData { vertices, indices };
+    let tile_tris = mesh_data.triangles().collect();
+
     IcosphereMesh {
-        mesh_data: MeshData { vertices, indices },
+        mesh_data,
         tile_tris,
     }
 }

@@ -2,32 +2,19 @@ use std::f64::consts::PI;
 
 use apricot::{
     app::App,
-    camera::{Camera, ProjectionKind},
+    camera::{floating_origin::FloatingOrigin, Camera, ProjectionKind},
     geometry::ray::Ray,
     input::MouseButton,
 };
 use hecs::{Entity, World};
-use nalgebra_glm::{vec3, vec4, DVec3, Vec2, Vec3};
+use nalgebra_glm::{vec3, vec4, DVec3, Vec2};
 
 use crate::sim::{bodies::SurfaceTile, hierarchy::ParentBody, world_position::WorldPosition};
 
-/// A wrapper for Camera that stores a 64-bit floating point world position
-pub struct CameraHP {
-    pub world_pos: DVec3,
-    pub inner: Camera,
-}
-
-impl CameraHP {
-    pub fn sync(&mut self, target: DVec3) {
-        self.inner.set_position(Vec3::zeros());
-        self.inner
-            .set_lookat(nalgebra_glm::convert(target - self.world_pos));
-    }
-}
-
 pub struct CameraRig {
-    /// The camera used for rendering 3d models
-    camera: CameraHP,
+    /// Lower precision camera to delegate to
+    inner: Camera,
+    origin: FloatingOrigin,
     /// Side-side view angle
     theta: f64,
     /// Up-down view angle
@@ -46,19 +33,17 @@ pub struct CameraRig {
 impl CameraRig {
     pub fn new() -> Self {
         Self {
-            camera: CameraHP {
-                world_pos: vec3(1.0, 1.0, 1.0),
-                inner: Camera::new(
-                    vec3(1.0, 0.0, 1.0),
-                    vec3(0., 0.0, 0.0),
-                    vec3(0.0, 0.0, 1.0),
-                    ProjectionKind::Perspective {
-                        fov_rad: 67.0f32.to_radians(),
-                        near: 10.0,
-                        far: 10000000.0,
-                    },
-                ),
-            },
+            inner: Camera::new(
+                vec3(0., 0.0, 0.0),
+                vec3(-1.0, -1.0, -1.0), // toward the world origin, until the first update
+                vec3(0.0, 0.0, 1.0),
+                ProjectionKind::Perspective {
+                    fov_rad: 67.0f32.to_radians(),
+                    near: 10.0,
+                    far: 10000000.0,
+                },
+            ),
+            origin: FloatingOrigin::new(vec3(1.0, 1.0, 1.0)),
             phi: 2.5,
             theta: -PI / 4.0,
             distance: 64.0,
@@ -84,8 +69,8 @@ impl CameraRig {
         );
         let t = cubic_ease_in_out((app.seconds as f64 - self.transition_start).min(1.0));
         let offset = (1.0 - t) * self.prev_focus + t * self.focus;
-        self.camera.world_pos = (rot * vec4(self.distance, 0., 0., 0.)).xyz() + offset;
-        self.camera.sync(offset);
+        self.origin.pos = (rot * vec4(self.distance, 0., 0., 0.)).xyz() + offset;
+        self.inner.set_lookat(self.origin.relative(offset));
     }
 
     /// Drag to swivel, scroll to zoom
@@ -114,32 +99,37 @@ impl CameraRig {
         app_seconds - self.transition_start < 1.0
     }
 
-    pub fn camera(&self) -> &CameraHP {
-        &self.camera
+    pub fn camera(&self) -> &Camera {
+        &self.inner
     }
 
+    pub fn origin(&self) -> FloatingOrigin {
+        self.origin
+    }
+
+    /// Where the camera is in world space
     pub fn world_pos(&self) -> DVec3 {
-        self.camera.world_pos
+        self.origin.pos
     }
 
     pub fn mouse_ray(&self, app: &App) -> Ray {
-        self.camera
-            .inner
+        self.inner
             .screen_ray(app.input.mouse_pos, app.renderer.viewport())
     }
 
-    pub fn world_to_screen(&self, relative_pos: DVec3, app: &App) -> Option<Vec2> {
-        self.camera
-            .inner
-            .world_to_screen(relative_pos.cast(), app.renderer.viewport())
+    /// Converts `world_pos` to screen-space, or None if it'd be behind the camera
+    pub fn world_to_screen(&self, world_pos: DVec3, app: &App) -> Option<Vec2> {
+        self.inner
+            .world_to_screen(self.origin.relative(world_pos), app.renderer.viewport())
     }
 
-    /// Radius of a body on screen in px
-    pub fn apparent_radius_px(&self, radius: f64, dist: f64, app: &App) -> f64 {
-        let ProjectionKind::Perspective { fov_rad, .. } = self.camera.inner.projection_kind else {
-            return 0.0;
-        };
-        (radius / dist) / (fov_rad as f64 / 2.0).tan() * (app.window_size.y as f64 / 2.0)
+    /// Converts a world-space `radius` at `world_pos` to how big it'd be on-screen, in pixels
+    pub fn apparent_radius_px(&self, radius: f64, world_pos: DVec3, app: &App) -> f32 {
+        self.inner.projected_radius_px(
+            self.origin.relative(world_pos),
+            radius as f32,
+            app.renderer.viewport(),
+        )
     }
 }
 
