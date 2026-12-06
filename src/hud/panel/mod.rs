@@ -19,16 +19,6 @@ use crate::{
         parts::PartRegistry,
         propulsion::Craft,
     },
-    ui::{
-        anchor::{Anchor, AnchorPoint},
-        button::Button,
-        container::{Align, Container, Flow},
-        hrule::HRule,
-        label::Label,
-        scroll_container::ScrollContainer,
-        style::STYLE,
-        widget::Widget,
-    },
 };
 
 mod body;

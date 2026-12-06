@@ -7,24 +7,12 @@ use nalgebra_glm::{vec2, Vec2};
 
 use crate::{
     astro::epoch::EphemerisTime,
-    container,
     hud::stat_row,
     sim::{
         docking::Docking,
         industry::{cost_status, CostKind, CostLine},
         parts::{PartDef, PartInventory, PartRegistry},
         resources::{station_resource_totals, Resource},
-    },
-    ui::{
-        button::Button,
-        container::{Align, Container, Flow},
-        hrule::HRule,
-        label::Label,
-        modal::Modal,
-        progress_bar::ProgressBar,
-        scroll_container::ScrollContainer,
-        style::STYLE,
-        widget::{recv_msgs, Widget},
     },
 };
 

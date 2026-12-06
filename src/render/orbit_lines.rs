@@ -12,7 +12,6 @@ use crate::{
         propulsion::Craft,
         world_position::WorldPosition,
     },
-    ui::style::STYLE,
 };
 
 pub fn style_orbit_lines(

@@ -25,10 +25,6 @@ use crate::{
         mission::Command,
         propulsion::{craft_dv, Craft},
     },
-    ui::{
-        container::Container, dropdown::Dropdown, hrule::HRule, oklch::oklch, slider::Slider,
-        style::STYLE,
-    },
 };
 use apricot::{
     app::App,
@@ -37,17 +33,6 @@ use apricot::{
 };
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec4};
-
-use crate::{
-    container,
-    ui::{
-        button::Button,
-        container::{Align, Flow},
-        label::Label,
-        modal::Modal,
-        widget::{recv_msgs, Widget},
-    },
-};
 
 const WIDTH: f32 = 280.0;
 

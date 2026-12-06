@@ -5,12 +5,9 @@ use apricot::{
 };
 use nalgebra_glm::{vec2, vec4, Vec2, Vec4};
 
-use crate::{
-    astro::{
-        epoch::EphemerisTime,
-        units::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_YEAR},
-    },
-    ui::{msg::MsgQueue, style::STYLE, widget::Widget},
+use crate::astro::{
+    epoch::EphemerisTime,
+    units::{SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_YEAR},
 };
 
 pub struct PorkchopPicker<Msg> {

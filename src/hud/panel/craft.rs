@@ -15,13 +15,6 @@ use crate::{
         mission::ScheduledBurn,
         propulsion::{craft_dv, Craft},
     },
-    ui::{
-        button::Button,
-        container::{Container, Flow, Justify},
-        hrule::HRule,
-        label::Label,
-        style::STYLE,
-    },
 };
 
 pub fn craft_selection(ctx: &PanelCtx, selected: Entity) -> Section {

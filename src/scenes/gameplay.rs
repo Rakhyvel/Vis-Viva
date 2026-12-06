@@ -3,7 +3,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use apricot::{
-    app::{App, Scene},
+    app::{App, Scene, SceneCommand},
     error::Error,
     model_set::ModelSet,
 };
@@ -41,12 +41,6 @@ use crate::{
         parts::PartRegistry,
         Sim, SimEffect,
     },
-    ui::anchor::{Anchor, AnchorPoint},
-};
-
-use crate::ui::{
-    container::Container,
-    widget::{recv_msgs, Widget},
 };
 
 /// Struct that contains info about the game state
@@ -80,7 +74,7 @@ pub struct Gameplay {
 
 impl Scene for Gameplay {
     /// Update the scene every tick
-    fn update(&mut self, app: &App) {
+    fn update(&mut self, app: &App) -> SceneCommand {
         let modal_open = self.fabricator_ui.is_shown()
             || self.maneuver_ui.is_shown()
             || self.transfer_ui.is_shown()
@@ -220,6 +214,8 @@ impl Scene for Gameplay {
         self.sync_panel(modal_open, app);
         self.emergency_banner
             .sync(app, emergency_lines(self.sim.world(), now));
+
+        SceneCommand::None
     }
 
     /// Render the scene to the screen when time allows
@@ -277,7 +273,7 @@ impl Gameplay {
             sim: Sim::new(world, parts),
 
             rig: CameraRig::new(),
-            scene: SceneRenderer::new(models),
+            scene: SceneRenderer::new(models, &app.renderer)?,
             picker: Picker::default(),
 
             selection,
@@ -304,17 +300,15 @@ impl Gameplay {
     }
 
     fn handle_tab(&mut self, app: &App) {
-        let curr_tab_state = app.keys[Scancode::Tab as usize];
-        let curr_shift_state =
-            app.keys[Scancode::LShift as usize] || app.keys[Scancode::RShift as usize];
-        if curr_tab_state && !self.prev_tab_state {
-            if curr_shift_state {
-                self.selection.prev(app.seconds as f64);
-            } else {
-                self.selection.next(app.seconds as f64);
-            }
+        if !app.input.key_pressed(Scancode::Tab) {
+            return;
         }
-        self.prev_tab_state = curr_tab_state;
+        let shift = app.input.key_down(Scancode::LShift) || app.input.key_down(Scancode::RShift);
+        if shift {
+            self.selection.prev(app.seconds as f64);
+        } else {
+            self.selection.next(app.seconds as f64);
+        }
     }
 
     fn gui_structure_key(&self) -> Option<(Entity, u32, u64, u64)> {

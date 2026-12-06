@@ -1,6 +1,6 @@
 use std::{cell::Cell, f32::consts::PI, rc::Rc};
 
-use crate::ui::{msg::MsgQueue, style::Style, widget::Widget};
+use crate::lol::{msg::MsgQueue, style::Style, widget::Widget};
 use apricot::{app::App, font::FontId, rectangle::Rectangle};
 use nalgebra_glm::{vec2, vec4, Vec2, Vec4};
 

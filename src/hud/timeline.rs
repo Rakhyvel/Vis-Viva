@@ -22,7 +22,6 @@ use crate::{
         transfer::Transfer,
         Sim,
     },
-    ui::{msg::MsgQueue, oklch::oklch, style::Style, widget::Widget},
 };
 
 pub struct Timeline {

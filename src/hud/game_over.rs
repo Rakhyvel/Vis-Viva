@@ -1,20 +1,7 @@
 use apricot::{app::App, geometry::rectangle::Rectangle};
 use nalgebra_glm::{vec2, vec4};
 
-use crate::{
-    astro::epoch::EphemerisTime,
-    container,
-    sim::resources::Resource,
-    ui::{
-        button::Button,
-        container::{Align, Container},
-        hrule::HRule,
-        label::Label,
-        modal::Modal,
-        style::STYLE,
-        widget::{recv_msgs, Widget},
-    },
-};
+use crate::{astro::epoch::EphemerisTime, sim::resources::Resource};
 
 #[derive(Clone)]
 enum GameOverMessages {

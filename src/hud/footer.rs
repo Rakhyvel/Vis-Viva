@@ -8,22 +8,9 @@ use nalgebra_glm::{vec2, I32Vec2, Vec2};
 
 use crate::{
     astro::epoch::EphemerisTime,
-    container,
     hud::{
         set_if_changed,
         timeline::{marks_digest, MarkKind, Timeline, TimelineMark},
-    },
-    ui::{
-        anchor::{Anchor, AnchorPoint},
-        button::{Button, Icon},
-        container::{Align, Container, Flow, Justify},
-        hrule::HRule,
-        label::Label,
-        msg::MsgQueue,
-        scroll_container::ScrollContainer,
-        shape::Shape,
-        style::STYLE,
-        widget::{recv_msgs, Widget},
     },
 };
 
@@ -245,7 +232,7 @@ fn event_row(mark: &TimelineMark, accented: bool, app: &App) -> Box<dyn Widget<T
         .renderer
         .get_font_id_from_name("font-small-bold")
         .unwrap();
-    let (mesh, rot) = mark.kind.shape(app);
+    let (sides, rot) = mark.kind.shape();
 
     const WIDTH: f32 = 300.0;
 
@@ -256,7 +243,7 @@ fn event_row(mark: &TimelineMark, accented: bool, app: &App) -> Box<dyn Widget<T
     };
 
     let left = container!(
-        Shape::new(vec2(28.0, 28.0), mesh, rot, mark.kind.color(), 10.0),
+        // Shape::new(vec2(28.0, 28.0), mesh, rot, mark.kind.color(), 10.0), // TODO: fix once we move to apricot's ui
         container!(
             container!(
                 Label::new(mark.subject.clone())

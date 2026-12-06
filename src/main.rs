@@ -4,7 +4,6 @@ mod hud;
 mod render;
 mod scenes;
 mod sim;
-mod ui;
 
 use apricot::{
     app::{run, AppConfig},

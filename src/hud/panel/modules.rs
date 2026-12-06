@@ -22,7 +22,6 @@ use crate::{
             Resource, ResourceStore, SolarPanel,
         },
     },
-    ui::{button::Button, label::Label, progress_bar::ProgressBar, style::STYLE, toggle::Toggle},
 };
 
 enum DockedView {
