@@ -1,104 +1,93 @@
 use apricot::{
     app::App,
-    bvh::{BVHNodeId, BVH},
-    camera::{Camera, ProjectionKind},
-    high_precision::WorldPosition,
-    rectangle::Rectangle,
-    render_core::{MeshId, ModelComponent, RenderContext, TextureId},
-    shadow_map::DirectionalLightSource,
+    camera::floating_origin::FloatingOrigin,
+    geometry::rectangle::Rectangle,
+    model_set::{Model, ModelSet},
+    render::{
+        assets::{MeshId, TextureId},
+        lighting::DirectionalLight,
+        lines::LinePath,
+        RenderContext,
+    },
 };
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, vec3, vec4, DVec3, Vec3};
 
 use crate::{
     render::{camera::CameraRig, starbox::Starbox},
-    sim::bodies::{Body, Category, SurfaceTile, TileClass},
+    sim::{
+        bodies::{Body, Category, SurfaceTile, TileClass},
+        world_position::WorldPosition,
+    },
 };
 
 pub struct SceneRenderer {
     /// The sun's light source
-    light: DirectionalLightSource,
-    bvh: BVH<Entity>,
+    light: DirectionalLight,
+    models: ModelSet<Entity>,
     starbox: Starbox,
 }
 
+/// Marks an entity as having a model in the scene's ModelSet. Lets us exclude orbit entities, which don't have a model
 pub struct SceneObject {
-    pub bvh_node_id: Option<BVHNodeId>,
+    /// Scale of the model
+    pub scale: f32,
 }
 
 impl SceneRenderer {
-    pub fn new(bvh: BVH<Entity>) -> Self {
+    pub fn new(models: ModelSet<Entity>) -> Self {
         Self {
-            light: DirectionalLightSource::new(
-                Camera::new(
-                    vec3(0.0, 0.0, 0.0),
-                    vec3(0.0, 10.0, 0.0),
-                    vec3(0.0, 0.0, 1.0),
-                    ProjectionKind::Orthographic {
-                        // These do not matter for now, they're reset later
-                        left: 0.0,
-                        right: 0.0,
-                        bottom: 0.0,
-                        top: 0.0,
-                        near: 0.0,
-                        far: 0.0,
-                    },
-                    4.0 / 3.0,
-                ),
-                vec3(-1.0, 0.0, 0.0),
-                1024,
-            ),
-            bvh,
+            light: DirectionalLight::new(vec3(0.0, 0.0, 1.0), 2048)
+                .expect("couldn't create the directional light"), // very rare
+            models,
             starbox: Starbox::new(9000, vec3(1.0, 2.0, 4.0), 0.4),
         }
     }
 
-    pub fn bvh_mut(&mut self) -> &mut BVH<Entity> {
-        &mut self.bvh
+    pub fn models_mut(&mut self) -> &mut ModelSet<Entity> {
+        &mut self.models
     }
 
     /// Draw that splish yo
     pub fn render(&mut self, world: &mut World, rig: &CameraRig, app: &App) {
-        // Clear
-        self.light.light_dir = -nalgebra_glm::convert::<DVec3, Vec3>(rig.world_pos());
         app.renderer.set_camera(rig.camera().inner);
 
-        app.renderer.set_color(vec4(0.01, 0.01, 0.01, 1.0));
-        app.renderer.clear();
+        let to_sun = -nalgebra_glm::convert::<DVec3, Vec3>(rig.world_pos());
+        self.light.cascades.set_direction(to_sun.normalize());
+        app.renderer.set_light(Some(&self.light));
+        app.renderer
+            .shadow_pass(&mut self.light, |pass| self.models.draw_shadows(pass));
+
+        app.renderer.clear(vec4(0.01, 0.01, 0.01, 1.0));
         self.starbox.draw(app);
         draw_dots(world, rig, app);
-        app.renderer
-            .directional_light_system(&mut self.light, world, &self.bvh);
-        app.renderer.render_3d_models_system(
-            world,
-            &self.light,
-            &self.bvh,
-            Some(rig.camera()),
-            false,
-        );
-        app.renderer.render_3d_line_paths(world, Some(rig.camera()));
+        self.models.draw(&app.renderer);
+        draw_line_paths(world, rig.world_pos(), app);
     }
 
-    pub fn sync_models(&mut self, world: &mut World, camera_pos: DVec3, app: &App) {
-        for (_entity, (world_pos, model, scene_obj)) in
-            world.query_mut::<(&WorldPosition, &mut ModelComponent, &SceneObject)>()
+    pub fn sync_models(&mut self, world: &World, camera_pos: DVec3) {
+        let origin = FloatingOrigin::new(camera_pos);
+        for (entity, (world_pos, scene_obj)) in
+            world.query::<(&WorldPosition, &SceneObject)>().iter()
         {
-            let new_pos: Vec3 = nalgebra_glm::convert(world_pos.pos - camera_pos);
-            model.set_position(new_pos);
-            self.bvh.move_obj(
-                scene_obj.bvh_node_id.unwrap(),
-                &app.renderer.get_model_aabb(model),
-                &vec3(0.0f32, 0.0, 0.0),
-            );
+            let scale = nalgebra_glm::scaling(&Vec3::repeat(scene_obj.scale));
+            self.models
+                .set_transform(entity, origin.transform(world_pos.pos, scale));
         }
     }
 }
 
-fn draw_dots(world: &World, rig: &CameraRig, app: &App) {
-    app.renderer.set_color(vec4(1.0, 1.0, 1.0, 1.0));
+fn draw_line_paths(world: &World, camera_pos: DVec3, app: &App) {
+    let origin = FloatingOrigin::new(camera_pos);
+    for (_entity, (path, world_pos)) in world.query::<(&LinePath, &WorldPosition)>().iter() {
+        let transform = nalgebra_glm::translation(&origin.relative(world_pos.pos));
+        app.renderer.draw_line_path(path, transform);
+    }
+}
 
-    for (entity, (world_pos, _model)) in world
-        .query::<hecs::Without<(&WorldPosition, &ModelComponent), &SurfaceTile>>()
+fn draw_dots(world: &World, rig: &CameraRig, app: &App) {
+    for (entity, (world_pos, scene_obj)) in world
+        .query::<hecs::Without<(&WorldPosition, &SceneObject), &SurfaceTile>>()
         .iter()
     {
         let relative_pos = world_pos.pos - rig.world_pos();
@@ -115,7 +104,7 @@ fn draw_dots(world: &World, rig: &CameraRig, app: &App) {
             if rig.apparent_radius_px(radius, relative_pos.norm(), app) < 2.0
                 && !is_occluded(world, rig.world_pos(), entity, relative_pos)
             {
-                app.renderer.fill_rect(rect);
+                app.renderer.fill_rect(rect, vec4(1.0, 1.0, 1.0, 1.0));
             }
         }
     }
@@ -147,7 +136,7 @@ pub fn is_occluded(world: &World, camera_pos: DVec3, entity: Entity, relative_po
 pub fn attach_body_model(
     world: &mut World,
     renderer: &RenderContext,
-    bvh: &mut BVH<Entity>,
+    models: &mut ModelSet<Entity>,
     entity: Entity,
 ) {
     let body = *world.get::<&Body>(entity).unwrap();
@@ -161,71 +150,36 @@ pub fn attach_body_model(
     let texture_id = body_texture(&body, renderer);
     let r = body.body_radius;
     attach_model(
-        world,
-        renderer,
-        bvh,
-        entity,
-        mesh_id,
-        texture_id,
-        vec3(r, r, r),
+        world, renderer, models, entity, mesh_id, texture_id, r as f32,
     );
 }
 
 pub fn attach_craft_model(
     world: &mut World,
     renderer: &RenderContext,
-    bvh: &mut BVH<Entity>,
+    models: &mut ModelSet<Entity>,
     craft: Entity,
 ) {
     let mesh_id = renderer.get_mesh_id_from_name("cone").unwrap();
     let texture_id = renderer.get_texture_id_from_name("europa").unwrap();
-    attach_model(
-        world,
-        renderer,
-        bvh,
-        craft,
-        mesh_id,
-        texture_id,
-        vec3(0.01, 0.01, 0.01),
-    );
+    attach_model(world, renderer, models, craft, mesh_id, texture_id, 0.01);
 }
 
 /// Insert a ModelComponent and a BVH node for `entity`.
 fn attach_model(
     world: &mut World,
     renderer: &RenderContext,
-    bvh: &mut BVH<Entity>,
+    models: &mut ModelSet<Entity>,
     entity: Entity,
     mesh_id: MeshId,
     texture_id: TextureId,
-    scale_vec: DVec3,
+    scale: f32,
 ) {
-    let position: DVec3 = vec3(0., 0., 0.);
-
-    let bvh_node_id = bvh.insert(
-        entity,
-        renderer
-            .get_mesh_aabb(mesh_id)
-            .scale(nalgebra_glm::convert(scale_vec))
-            .translate(nalgebra_glm::convert(position)),
-    );
-
+    let transform = nalgebra_glm::scaling(&Vec3::repeat(scale));
+    models.insert(renderer, entity, Model::new(mesh_id, texture_id, transform));
     world
-        .insert(
-            entity,
-            (
-                ModelComponent::new(
-                    mesh_id,
-                    texture_id,
-                    nalgebra_glm::convert(position),
-                    nalgebra_glm::convert(scale_vec),
-                ),
-                SceneObject {
-                    bvh_node_id: Some(bvh_node_id),
-                },
-            ),
-        )
-        .unwrap();
+        .insert_one(entity, SceneObject { scale })
+        .expect("attach_model is only called on live entities");
 }
 
 fn body_texture(body: &Body, renderer: &RenderContext) -> TextureId {

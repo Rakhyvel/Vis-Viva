@@ -4,7 +4,7 @@ use std::{cell::Cell, rc::Rc};
 
 use apricot::{
     app::{App, Scene},
-    bvh::BVH,
+    model_set::ModelSet,
 };
 use hecs::Entity;
 use sdl2::keyboard::Scancode;
@@ -208,17 +208,13 @@ impl Scene for Gameplay {
         let now = self.sim.clock().now();
         style_orbit_lines(self.sim.world_mut(), camera_pos, highlighted, sun, now);
 
-        self.scene
-            .sync_models(self.sim.world_mut(), camera_pos, app);
+        self.scene.sync_models(self.sim.world(), camera_pos);
 
         let marks = timeline::build_marks(&self.sim);
         self.footer.set_marks(marks);
         self.sync_panel(modal_open, app);
         self.emergency_banner
             .sync(app, emergency_lines(self.sim.world(), now));
-
-        // Delete anything we want deleted
-        app.renderer.flush_deletion_queue();
     }
 
     /// Render the scene to the screen when time allows
@@ -255,9 +251,9 @@ impl Gameplay {
         } = new_game(&parts, &tile_sets);
 
         // Give the generated world its models and orbit lines
-        let mut bvh = BVH::<Entity>::new();
+        let mut models = ModelSet::<Entity>::new();
         for &body in &bodies {
-            attach_body_model(&mut world, &app.renderer, &mut bvh, body);
+            attach_body_model(&mut world, &app.renderer, &mut models, body);
             if world.get::<&ParentBody>(body).is_ok() {
                 // skip the sun
                 spawn_body_orbit_line(&mut world, body);
@@ -265,7 +261,7 @@ impl Gameplay {
         }
 
         for &craft in &crafts {
-            attach_craft_model(&mut world, &app.renderer, &mut bvh, craft);
+            attach_craft_model(&mut world, &app.renderer, &mut models, craft);
             redraw_orbit(&mut world, &app.renderer, craft, None);
         }
 
@@ -276,7 +272,7 @@ impl Gameplay {
             sim: Sim::new(world, parts),
 
             rig: CameraRig::new(),
-            scene: SceneRenderer::new(bvh),
+            scene: SceneRenderer::new(models),
             picker: Picker::default(),
 
             selection,
@@ -347,7 +343,7 @@ impl Gameplay {
                     attach_craft_model(
                         self.sim.world_mut(),
                         &app.renderer,
-                        self.scene.bvh_mut(),
+                        self.scene.models_mut(),
                         craft,
                     );
                     self.selection.crafts.push(craft);
