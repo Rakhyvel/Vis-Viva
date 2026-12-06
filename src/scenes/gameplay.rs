@@ -223,7 +223,6 @@ impl Scene for Gameplay {
 
     /// Render the scene to the screen when time allows
     fn render(&mut self, app: &App) {
-        self.rig.sync_aspect(app);
         let font = app.renderer.get_font_id_from_name("font").unwrap();
         app.renderer.set_font(font);
 

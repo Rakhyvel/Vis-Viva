@@ -3,15 +3,31 @@ use std::f64::consts::PI;
 use apricot::{
     app::App,
     camera::{Camera, ProjectionKind},
+    geometry::ray::Ray,
+    input::MouseButton,
 };
 use hecs::{Entity, World};
-use nalgebra_glm::{vec2, vec3, vec4, DVec3, Vec2};
+use nalgebra_glm::{vec3, vec4, DVec3, Vec2, Vec3};
 
-use crate::sim::{bodies::SurfaceTile, hierarchy::ParentBody};
+use crate::sim::{bodies::SurfaceTile, hierarchy::ParentBody, world_position::WorldPosition};
+
+/// A wrapper for Camera that stores a 64-bit floating point world position
+pub struct CameraHP {
+    pub world_pos: DVec3,
+    pub inner: Camera,
+}
+
+impl CameraHP {
+    pub fn sync(&mut self, target: DVec3) {
+        self.inner.set_position(Vec3::zeros());
+        self.inner
+            .set_lookat(nalgebra_glm::convert(target - self.world_pos));
+    }
+}
 
 pub struct CameraRig {
     /// The camera used for rendering 3d models
-    camera: high_precision::Camera,
+    camera: CameraHP,
     /// Side-side view angle
     theta: f64,
     /// Up-down view angle
@@ -30,17 +46,17 @@ pub struct CameraRig {
 impl CameraRig {
     pub fn new() -> Self {
         Self {
-            camera: high_precision::Camera {
+            camera: CameraHP {
                 world_pos: vec3(1.0, 1.0, 1.0),
                 inner: Camera::new(
                     vec3(1.0, 0.0, 1.0),
                     vec3(0., 0.0, 0.0),
                     vec3(0.0, 0.0, 1.0),
-                    apricot::camera::ProjectionKind::Perspective {
+                    ProjectionKind::Perspective {
                         fov_rad: 67.0f32.to_radians(),
+                        near: 10.0,
                         far: 10000000.0,
                     },
-                    4.0 / 3.0,
                 ),
             },
             phi: 2.5,
@@ -80,16 +96,16 @@ impl CameraRig {
         let max_distance: f64 = 1e6 + body_radius;
 
         let control_speed = 0.0005 * (altitude - min_distance).clamp(4.0, 10.0);
-        if app.mouse_left_dragging {
-            self.phi -= control_speed * (app.mouse_vel.x as f64);
-            self.theta = (self.theta - control_speed * (app.mouse_vel.y as f64))
+        if app.input.mouse_dragging(MouseButton::Left) {
+            self.phi -= control_speed * (app.input.mouse_vel.x as f64);
+            self.theta = (self.theta - control_speed * (app.input.mouse_vel.y as f64))
                 .max(control_speed - PI / 2.0)
                 .min(PI / 2.0 - control_speed);
         }
 
-        if !app.is_wheel_consumed() {
-            app.consume_wheel();
-            let zoom_factor = 0.95f64.powf(app.mouse_wheel as f64);
+        if !app.input.is_wheel_consumed() {
+            app.input.consume_wheel();
+            let zoom_factor = 0.95f64.powf(app.input.mouse_wheel as f64);
             self.distance = (self.distance * zoom_factor).clamp(min_distance, max_distance);
         }
     }
@@ -98,14 +114,7 @@ impl CameraRig {
         app_seconds - self.transition_start < 1.0
     }
 
-    pub fn sync_aspect(&mut self, app: &App) {
-        let aspect = app.window_size.x as f32 / app.window_size.y as f32;
-        if (self.camera.inner.aspect_ratio() - aspect).abs() > 1e-6 {
-            self.camera.inner.set_aspect_ratio(aspect);
-        }
-    }
-
-    pub fn camera(&self) -> &high_precision::Camera {
+    pub fn camera(&self) -> &CameraHP {
         &self.camera
     }
 
@@ -114,33 +123,15 @@ impl CameraRig {
     }
 
     pub fn mouse_ray(&self, app: &App) -> Ray {
-        self.camera.inner.get_ray(
-            app.mouse_pos.x,
-            app.mouse_pos.y,
-            app.window_size.x as f32,
-            app.window_size.y as f32,
-        )
+        self.camera
+            .inner
+            .screen_ray(app.input.mouse_pos, app.renderer.viewport())
     }
 
     pub fn world_to_screen(&self, relative_pos: DVec3, app: &App) -> Option<Vec2> {
-        let window_size = app.window_size;
-        let (view, proj) = self.camera.inner.view_proj_matrices();
-        let clip = proj
-            * view
-            * vec4(
-                relative_pos.x as f32,
-                relative_pos.y as f32,
-                relative_pos.z as f32,
-                1.0,
-            );
-        if clip.w <= 0.0 {
-            return None; // behind camera
-        }
-        let ndc = clip.xyz() / clip.w;
-        Some(vec2(
-            ((ndc.x + 1.0) / 2.0) as f32 * window_size.x as f32,
-            ((1.0 - ndc.y) / 2.0) as f32 * window_size.y as f32,
-        ))
+        self.camera
+            .inner
+            .world_to_screen(relative_pos.cast(), app.renderer.viewport())
     }
 
     /// Radius of a body on screen in px
