@@ -1,11 +1,11 @@
 use std::{collections::HashMap, f64::consts::PI};
 
-use apricot::{
-    high_precision::WorldPosition,
-    render_core::{LinePathComponent, RenderContext},
+use apricot::render::{
+    lines::{LineFade, LinePath, LineStyle},
+    RenderContext,
 };
 use hecs::{Entity, World};
-use nalgebra_glm::DVec3;
+use nalgebra_glm::{DVec3, Vec3};
 
 use crate::{
     astro::{epoch::EphemerisTime, maneuver::sphere_of_influence, state::State, units::SUN_MU},
@@ -13,6 +13,7 @@ use crate::{
         bodies::Body,
         hierarchy::{get_ancestor, ParentBody},
         propulsion::Craft,
+        world_position::WorldPosition,
     },
     ui::style::STYLE,
 };
@@ -55,7 +56,7 @@ pub fn style_orbit_lines(
 
     // Get the associated craft, if it exists
     let mut assoc_entity_map = HashMap::new();
-    for (entity, _line) in world.query::<&LinePathComponent>().iter() {
+    for (entity, _line) in world.query::<&LinePath>().iter() {
         assoc_entity_map.insert(
             entity,
             world
@@ -65,7 +66,7 @@ pub fn style_orbit_lines(
     }
 
     let mut mu_map = HashMap::new();
-    for (entity, (_line, parent)) in world.query::<(&LinePathComponent, &ParentBody)>().iter() {
+    for (entity, (_line, parent)) in world.query::<(&LinePath, &ParentBody)>().iter() {
         let parent_entity = parent.id;
         let parent_body_mu = world.get::<&Body>(parent_entity).unwrap().mu;
 
@@ -95,7 +96,7 @@ pub fn style_orbit_lines(
     }
 
     let mut proximity_alphas = HashMap::new();
-    for (entity, (_line, _parent)) in world.query::<(&LinePathComponent, &ParentBody)>().iter() {
+    for (entity, (_line, _parent)) in world.query::<(&LinePath, &ParentBody)>().iter() {
         let assoc_entity = *assoc_entity_map.get(&entity).unwrap();
         let assoc_planet = get_ancestor(world, assoc_entity).unwrap_or(sun);
 
@@ -117,27 +118,29 @@ pub fn style_orbit_lines(
 
     // Set the origins of the line paths wrt the parent world positions
     for (entity, (line, world_pos, parent)) in
-        world.query_mut::<(&mut LinePathComponent, &mut WorldPosition, &ParentBody)>()
+        world.query_mut::<(&mut LinePath, &mut WorldPosition, &ParentBody)>()
     {
         let parent_pos = pos_map.get(&parent.id).unwrap();
 
         let assoc = *assoc_entity_map.get(&entity).unwrap();
         let is_highlighted = highlighted == Some(assoc);
 
-        line.color = STYLE.accent;
+        line.style.color = STYLE.accent;
 
         if is_highlighted {
-            line.color.w = 1.0;
-            line.width = 2.0;
+            line.style.color.w = 1.0;
+            line.style.width = 2.0;
         } else {
-            line.color.w = 0.36606;
-            line.width = 1.0;
+            line.style.color.w = 0.36606;
+            line.style.width = 1.0;
         }
 
-        line.color.w *= proximity_alphas.get(&entity).unwrap();
+        line.style.color.w *= proximity_alphas.get(&entity).unwrap();
 
         let mean_anomaly = mean_anomaly_map.get(&entity).unwrap();
-        line.seam = (mean_anomaly / (2.0 * PI)).rem_euclid(1.0) as f32;
+        line.style.fade = LineFade::Trail {
+            seam: (mean_anomaly / (2.0 * PI)).rem_euclid(1.0) as f32,
+        };
 
         world_pos.pos = *parent_pos;
     }
@@ -151,19 +154,14 @@ pub fn replace_line_path(
     world: &mut World,
     renderer: &RenderContext,
     craft_entity: Entity,
-    new_line_path: Option<(
-        WorldPosition,
-        ParentBody,
-        LinePathComponent,
-        AssociatedEntity,
-    )>,
+    new_line_path: Option<(WorldPosition, ParentBody, LinePath, AssociatedEntity)>,
 ) {
     let old_line_path = world.get::<&Craft>(craft_entity).unwrap().line_path_entity;
 
     if let Some(old) = old_line_path {
         {
-            let mut line_path = world.get::<&mut LinePathComponent>(old).unwrap();
-            line_path.queue_deletion(renderer);
+            let mut line_path = world.get::<&mut LinePath>(old).unwrap();
+            // line_path.queue_deletion(renderer); // TODO: Is this still needed? or does it get RAII'd
         }
         world.despawn(old).ok();
     }
@@ -189,12 +187,7 @@ fn orbit_line(
     world: &World,
     craft: Entity,
     soi_radius: Option<f64>,
-) -> (
-    WorldPosition,
-    ParentBody,
-    LinePathComponent,
-    AssociatedEntity,
-) {
+) -> (WorldPosition, ParentBody, LinePath, AssociatedEntity) {
     let state = *world.get::<&State>(craft).unwrap();
     let parent = world.get::<&ParentBody>(craft).unwrap().id;
     let parent_pos = world.get::<&WorldPosition>(parent).unwrap().pos;
@@ -204,15 +197,17 @@ fn orbit_line(
         .generate_orbit_vertices(8192, parent_mu, soi_radius)
         .unwrap_or(vec![]);
 
-    let vertices: Vec<f32> = high_precision_vertices
-        .iter()
-        .flat_map(|v| v.iter().map(|x| *x as f32))
-        .collect();
+    let vertices: Vec<Vec3> = high_precision_vertices.iter().map(|v| v.cast()).collect();
 
     (
         WorldPosition { pos: parent_pos },
         ParentBody { id: parent },
-        LinePathComponent::new(vertices),
+        LinePath::new(
+            &vertices,
+            LineStyle {
+                ..Default::default()
+            },
+        ),
         AssociatedEntity { associate: craft },
     )
 }
