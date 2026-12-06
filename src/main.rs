@@ -6,17 +6,21 @@ mod scenes;
 mod sim;
 mod ui;
 
-use std::cell::RefCell;
-
-use apricot::app::run;
+use apricot::{
+    app::{run, AppConfig},
+    error::Error,
+};
+use nalgebra_glm::I32Vec2;
 use scenes::gameplay::Gameplay;
 
-fn main() -> Result<(), String> {
+fn main() -> Result<(), Error> {
     // Start Apricot's game loop
     run(
-        nalgebra_glm::I32Vec2::new(1536, 864),
-        "Vis-Viva",
-        apricot::app::AppConfig { mouse_warp: false },
-        &|app| RefCell::new(Box::new(Gameplay::new(app))),
+        AppConfig {
+            title: "Vis-Viva",
+            window_size: I32Vec2::new(1536, 864),
+            ..Default::default()
+        },
+        |app| Ok(Gameplay::new(app)),
     )
 }
