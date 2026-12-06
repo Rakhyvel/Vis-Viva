@@ -1,13 +1,16 @@
 use apricot::{
     app::App,
-    high_precision::WorldPosition,
-    ray::Ray,
-    rectangle::Rectangle,
-    render_core::{LinePathComponent, ModelComponent, RenderContext, TextureId},
-    sphere::Sphere,
+    geometry::{ray::Ray, rectangle::Rectangle, sphere::Sphere},
+    input::MouseButton,
+    model_set::Model,
+    render::{
+        assets::TextureId,
+        lines::{LineFade, LinePath, LineStyle},
+        RenderContext,
+    },
 };
 use hecs::{Entity, World};
-use nalgebra_glm::{vec2, vec4, Vec2};
+use nalgebra_glm::{vec2, vec3, vec4, Vec2, Vec3};
 
 use crate::{
     render::{camera::CameraRig, scene::is_occluded},
@@ -15,6 +18,7 @@ use crate::{
         bodies::{Body, SurfaceTile, TileMap},
         hierarchy::{Named, ParentBody},
         propulsion::Craft,
+        world_position::WorldPosition,
     },
 };
 
@@ -24,15 +28,15 @@ pub struct Picker {
     /// Craft, building, or body under the mouse this frame
     hovered: Option<Entity>,
     /// Tile under the mouse on the focused body
-    hovered_tile: Option<(Entity, usize, LinePathComponent)>,
+    hovered_tile: Option<(Entity, usize, LinePath)>,
     /// Tile under the selected building, or the last bare tile clicked
-    selected_tile: Option<(Entity, usize, LinePathComponent)>,
+    selected_tile: Option<(Entity, usize, LinePath)>,
     /// Last bare tile clicked. Stays lit while its body is selected
     clicked_tile_key: Option<(Entity, usize)>,
 }
 
 /// A tile on a body, and the outline buffer drawn around it
-type TileOutline = (Entity, usize, LinePathComponent);
+type TileOutline = (Entity, usize, LinePath);
 
 #[derive(Clone, Copy, PartialEq)]
 enum HoverKind {
@@ -95,8 +99,11 @@ impl Picker {
                     if too_small && !is_occluded(world, rig.world_pos(), hovered, relative_pos) {
                         draw_reticle(reticle, screen_pos, app);
                         let named = world.get::<&Named>(hovered).unwrap();
-                        app.renderer
-                            .draw_text(screen_pos + vec2(8.0, 8.0), &named.name);
+                        app.renderer.draw_text(
+                            screen_pos + vec2(8.0, 8.0),
+                            &named.name,
+                            vec4(1.0, 1.0, 1.0, 1.0),
+                        );
                     }
                 }
             }
@@ -117,7 +124,7 @@ impl Picker {
         }
 
         for (entity, (world_pos, _model)) in world
-            .query::<hecs::Without<(&WorldPosition, &ModelComponent), &SurfaceTile>>()
+            .query::<hecs::Without<(&WorldPosition, &Model), &SurfaceTile>>()
             .iter()
         {
             let body = world.get::<&Body>(entity);
@@ -130,7 +137,7 @@ impl Picker {
             };
 
             let radius = body.map_or(0.0, |b| b.body_radius);
-            let dist_px = nalgebra_glm::l2_norm(&(screen_pos - app.mouse_pos)) as f64;
+            let dist_px = nalgebra_glm::l2_norm(&(screen_pos - app.input.mouse_pos)) as f64;
             if dist_px
                 < rig
                     .apparent_radius_px(radius, relative_pos.norm(), app)
@@ -163,11 +170,11 @@ impl Picker {
             }
 
             // unlike craft and bodies, a click on a bare tile is remembered but not consumed
-            if app.mouse_left_clicked && !app.is_click_consumed() {
+            if app.input.mouse_clicked(MouseButton::Left) && !app.input.is_click_consumed() {
                 self.clicked_tile_key = Some((*body, *index));
                 if occupant.is_some() {
                     clicked = occupant;
-                    app.consume_click();
+                    app.input.consume_click();
                 }
             }
         }
@@ -182,7 +189,7 @@ impl Picker {
         rig: &CameraRig,
         selected: Option<Entity>,
         app: &App,
-    ) -> Option<(Entity, usize, Vec<f32>)> {
+    ) -> Option<(Entity, usize, Vec<Vec3>)> {
         if self.hovered.is_some() {
             return None; // something with higher priority is already hovered
         }
@@ -191,6 +198,7 @@ impl Picker {
         let body_entity = if world.get::<&Body>(selected).is_ok() {
             selected
         } else {
+            // tile entities select their body
             world.get::<&ParentBody>(selected).ok()?.id
         };
 
@@ -203,13 +211,13 @@ impl Picker {
         }
 
         // Is the mouse over the body at all?
-        let center = nalgebra_glm::convert(pos.pos - rig.world_pos());
+        let center = nalgebra_glm::convert(pos.pos - rig.world_pos()); // in camera space
         let sphere = Sphere {
             center,
             radius: body.body_radius as f32,
         };
         let mouse_ray = rig.mouse_ray(app);
-        sphere.raycast(&mouse_ray)?;
+        sphere.raycast(&mouse_ray, 0.0_f32..f32::INFINITY)?; // TODO: I have no idea what range to use here
 
         // Nearest tile the ray hits, in the body's unit-sphere space
         let r = body.body_radius as f32 * 1.002;
@@ -218,8 +226,11 @@ impl Picker {
             .tris
             .iter()
             .enumerate()
-            .filter_map(|(i, tri)| tri.raycast(&local_ray).map(|t| (i, t)))
-            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+            .filter_map(|(i, tri)| {
+                tri.raycast(&local_ray, 0.0_f32..f32::INFINITY) // TODO: I have no idea what range to use here
+                    .map(|t| (i, t))
+            })
+            .min_by(|a, b| a.1.t.total_cmp(&b.1.t))?;
 
         Some((
             body_entity,
@@ -246,7 +257,7 @@ impl Picker {
     }
 
     fn render_tile_outlines(&self, world: &World, rig: &CameraRig, app: &App) {
-        let (view, proj) = rig.camera().inner.view_proj_matrices();
+        let view_proj = rig.camera().inner.view_proj(app.renderer.aspect_ratio());
 
         for (body, index, outline) in [&self.selected_tile, &self.hovered_tile]
             .into_iter()
@@ -264,21 +275,17 @@ impl Picker {
                 continue; // tile faces away from the camera
             }
 
-            app.renderer.draw_line_path_at(
-                outline,
-                nalgebra_glm::convert(relative_pos),
-                view,
-                proj,
-            );
+            app.renderer
+                .draw_line_path(outline, nalgebra_glm::translation(&relative_pos.cast()));
         }
     }
 }
 
 /// Claim this frame's left click if nobody else has
 fn take_click(app: &App) -> bool {
-    let clicked = app.mouse_left_clicked && !app.is_click_consumed();
+    let clicked = app.input.mouse_clicked(MouseButton::Left) && !app.input.is_click_consumed();
     if clicked {
-        app.consume_click();
+        app.input.consume_click();
     }
     clicked
 }
@@ -286,18 +293,18 @@ fn take_click(app: &App) -> bool {
 /// The 16 px reticle, centred on `center`
 fn draw_reticle(texture: TextureId, center: Vec2, app: &App) {
     const SIZE: f32 = 16.0;
-    app.renderer.copy_texture(
-        Rectangle::new(center.x - SIZE * 0.5, center.y - SIZE * 0.5, SIZE, SIZE),
+    app.renderer.draw_texture(
         texture,
+        Rectangle::new(center.x - SIZE * 0.5, center.y - SIZE * 0.5, SIZE, SIZE),
         Rectangle::new(0.0, 0.0, SIZE, SIZE),
-        &vec4(1.0, 1.0, 1.0, 1.0),
+        vec4(1.0, 1.0, 1.0, 1.0),
     );
 }
 
 /// Keep `slot`'s outline buffer matching `want`, only rebuilding it when the tile changes
 fn sync_tile_path(
     slot: &mut Option<TileOutline>,
-    want: Option<(Entity, usize, Vec<f32>)>,
+    want: Option<(Entity, usize, Vec<Vec3>)>,
     alpha: f32,
     renderer: &RenderContext,
 ) {
@@ -311,29 +318,36 @@ fn sync_tile_path(
     }
 
     if let Some((_, _, mut lp)) = slot.take() {
-        lp.queue_deletion(renderer);
+        // lp.queue_deletion(renderer);
     }
 
     *slot = want.map(|(e, i, v)| {
-        let mut line_path = LinePathComponent::new(v);
-        line_path.color = vec4(1.0, 1.0, 1.0, alpha);
-        line_path.width = 5.0;
-        line_path.fade = false;
-        line_path.depth_test = false;
+        let line_path = LinePath::new(
+            &v,
+            LineStyle {
+                color: vec4(1.0, 1.0, 1.0, alpha),
+                width: 5.0,
+                fade: LineFade::None,
+                depth_test: false,
+            },
+        );
         (e, i, line_path)
     });
 }
 
 /// A closed outline around a tile, just above the body's surface
-fn tile_outline_vertices(world: &World, body: Entity, index: usize) -> Option<Vec<f32>> {
+fn tile_outline_vertices(world: &World, body: Entity, index: usize) -> Option<Vec<Vec3>> {
     let mut q = world.query_one::<(&Body, &TileMap)>(body).ok()?;
     let (b, tile_map) = q.get()?;
 
     let r = b.body_radius as f32 * 1.002;
     let corners: [f32; 9] = (*tile_map.tris.get(index)? * r).into();
 
-    let mut v = Vec::with_capacity(12);
-    v.extend_from_slice(&corners);
-    v.extend_from_slice(&corners[0..3]);
-    Some(v)
+    let [a, b, c] = corners
+        .chunks_exact(3)
+        .map(|chunk| vec3(chunk[0], chunk[1], chunk[2]))
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    Some(vec![a, b, c, a])
 }
