@@ -1,6 +1,8 @@
-use std::{cell::Cell, marker::PhantomData, rc::Rc};
+use std::{cell::Cell, f32::consts::FRAC_PI_4, marker::PhantomData, rc::Rc};
 
-use apricot::{app::App, rectangle::Rectangle, render_core::TextureId};
+use apricot::{
+    app::App, geometry::rectangle::Rectangle, input::MouseButton, render::assets::TextureId,
+};
 use nalgebra_glm::{vec2, vec4, Vec2, Vec4};
 
 use crate::{
@@ -121,7 +123,7 @@ impl<Msg> PorkchopPicker<Msg> {
         const MIN_LABEL_GAP: f32 = 6.0;
 
         let font = app.renderer.get_font_id_from_name("font").unwrap();
-        let f = app.renderer.get_font_from_id(font).unwrap();
+        let f = app.renderer.get_font_from_id(font);
         let range_secs = a.depart_step.as_secs() * self.cols as f64;
         let step_secs = Self::nice_step(range_secs, 4.0);
         let step = EphemerisTime::from_secs(step_secs);
@@ -135,18 +137,19 @@ impl<Msg> PorkchopPicker<Msg> {
             let x = x.round(); // keep them bad boys crisp
 
             // Tick mark below plot
-            app.renderer.set_color(STYLE.border);
             app.renderer
-                .fill_rect(Rectangle::new(x, bottom, 1.0, TICK_LEN));
+                .fill_rect(Rectangle::new(x, bottom, 1.0, TICK_LEN), STYLE.border);
 
             // Label centered under the tick, skipped if it would collide or overflow
             let label = depart_tick_label(et, step_secs).unwrap_or("???".into());
             let w = f.measure(&label).x;
             let left = (x - w * 0.5).round();
             if left > last_right + MIN_LABEL_GAP && left + w <= right {
-                app.renderer.set_color(STYLE.text_secondary);
-                app.renderer
-                    .draw_text(vec2(left, bottom + TICK_LEN + LABEL_PAD), &label);
+                app.renderer.draw_text(
+                    vec2(left, bottom + TICK_LEN + LABEL_PAD),
+                    &label,
+                    STYLE.text_secondary,
+                );
                 last_right = left + w;
             }
 
@@ -162,13 +165,13 @@ impl<Msg> PorkchopPicker<Msg> {
         };
 
         let size = f.measure(&title);
-        app.renderer.set_color(STYLE.text_secondary);
         app.renderer.draw_text(
             vec2(
                 (plot.pos.x + (plot.size.x - size.x) * 0.5).round(),
                 self.rect.pos.y + self.rect.size.y - size.y * 0.5,
             ),
             &title,
+            STYLE.text_secondary,
         );
     }
 
@@ -178,7 +181,7 @@ impl<Msg> PorkchopPicker<Msg> {
         const MIN_LABEL_GAP: f32 = 2.0;
 
         let font = app.renderer.get_font_id_from_name("font").unwrap();
-        let f = app.renderer.get_font_from_id(font).unwrap();
+        let f = app.renderer.get_font_from_id(font);
         let range_secs = (a.tof_max - a.tof_min) * SECONDS_PER_YEAR;
         let step_secs = Self::nice_step(range_secs, 4.0);
         let step = EphemerisTime::from_secs(step_secs);
@@ -191,9 +194,10 @@ impl<Msg> PorkchopPicker<Msg> {
             let y = y.round();
 
             // Tick mark sticking out left of the plot
-            app.renderer.set_color(STYLE.border);
-            app.renderer
-                .fill_rect(Rectangle::new(plot.pos.x - TICK_LEN, y, TICK_LEN, 1.0));
+            app.renderer.fill_rect(
+                Rectangle::new(plot.pos.x - TICK_LEN, y, TICK_LEN, 1.0),
+                STYLE.border,
+            );
 
             // Label right-aligned against the tick, vertically centered on it
             let label = tof_tick_label(tof.as_secs(), step_secs);
@@ -203,10 +207,10 @@ impl<Msg> PorkchopPicker<Msg> {
                 && top >= plot.pos.y
                 && top + size.y <= plot_bottom
             {
-                app.renderer.set_color(STYLE.text_secondary);
                 app.renderer.draw_text(
                     vec2((plot.pos.x - TICK_LEN - LABEL_PAD - size.x).round(), top),
                     &label,
+                    STYLE.text_secondary,
                 );
                 last_top = top;
             }
@@ -220,15 +224,22 @@ impl<Msg> PorkchopPicker<Msg> {
         const GAP: f32 = 4.0; // hole radius
 
         let t = thickness;
-        app.renderer.set_color(color);
+        // left
+        app.renderer.fill_rect(
+            Rectangle::new(c.x - GAP - ARM, c.y - t * 0.5, ARM, t),
+            color,
+        );
+        // right
         app.renderer
-            .fill_rect(Rectangle::new(c.x - GAP - ARM, c.y - t * 0.5, ARM, t)); // left
+            .fill_rect(Rectangle::new(c.x + GAP, c.y - t * 0.5, ARM, t), color);
+        // up
+        app.renderer.fill_rect(
+            Rectangle::new(c.x - t * 0.5, c.y - GAP - ARM, t, ARM),
+            color,
+        );
+        // down
         app.renderer
-            .fill_rect(Rectangle::new(c.x + GAP, c.y - t * 0.5, ARM, t)); // right
-        app.renderer
-            .fill_rect(Rectangle::new(c.x - t * 0.5, c.y - GAP - ARM, t, ARM)); // up
-        app.renderer
-            .fill_rect(Rectangle::new(c.x - t * 0.5, c.y + GAP, t, ARM)); // down
+            .fill_rect(Rectangle::new(c.x - t * 0.5, c.y + GAP, t, ARM), color);
     }
 
     fn plot_rect(&self) -> Rectangle {
@@ -243,32 +254,33 @@ impl<Msg> PorkchopPicker<Msg> {
 
 impl<Msg: Clone + 'static> Widget<Msg> for PorkchopPicker<Msg> {
     fn update(&mut self, app: &App, _msgq: &mut MsgQueue<Msg>) {
-        if !app.is_click_consumed() {
-            if (app.mouse_left_dragging || app.mouse_left_clicked)
+        if !app.input.is_click_consumed() {
+            if (app.input.mouse_dragging(MouseButton::Left)
+                || app.input.mouse_clicked(MouseButton::Left))
                 && app.mouse_over(&self.plot_rect())
             {
                 self.dragging = true;
             }
-            if !app.mouse_left_dragging {
+            if !app.input.mouse_dragging(MouseButton::Left) {
                 self.dragging = false;
             }
         }
         if self.dragging {
-            self.selected.set(self.cell_at(app.mouse_pos))
+            self.selected.set(self.cell_at(app.input.mouse_pos))
         }
     }
 
     /// Render the texture to the screen
     fn render(&self, app: &App) {
         let rect = self.plot_rect();
-        app.renderer.copy_texture(
-            rect,
+        app.renderer.draw_texture(
             self.texture_id,
+            rect,
             Rectangle {
                 pos: vec2(0.0, 0.0),
                 size: vec2(self.cols as f32, self.rows as f32),
             },
-            &vec4(1.0, 1.0, 1.0, 1.0),
+            vec4(1.0, 1.0, 1.0, 1.0),
         );
 
         let (i, j) = self.optimum.get();
@@ -277,8 +289,8 @@ impl<Msg: Clone + 'static> Widget<Msg> for PorkchopPicker<Msg> {
             .renderer
             .get_mesh_id_from_name("square-outline")
             .unwrap();
-        app.renderer.set_color(vec4(0.0, 0.0, 0.0, 0.7));
-        app.renderer.fill_polygon(diamond, optimum_c, 7.0, 0.0);
+        app.renderer
+            .fill_poly(optimum_c, 4, 7.0, FRAC_PI_4, vec4(0.0, 0.0, 0.0, 0.7));
 
         let (i, j) = self.selected.get();
         let c = self.cell_center(i, j);

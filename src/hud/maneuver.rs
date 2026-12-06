@@ -30,7 +30,11 @@ use crate::{
         style::STYLE,
     },
 };
-use apricot::{app::App, font::FontId, render_core::TextureId};
+use apricot::{
+    app::App,
+    input::MouseButton,
+    render::assets::{FontId, TextureId},
+};
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec4};
 
@@ -283,7 +287,7 @@ impl ManeuverModal {
         }
 
         let theta = self.theta.get();
-        if theta != self.last_theta && !app.mouse_left_dragging {
+        if theta != self.last_theta && !app.input.mouse_dragging(MouseButton::Left) {
             self.last_theta = theta;
             self.refresh_chop(craft, current_et, world, app, true);
         }

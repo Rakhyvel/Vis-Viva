@@ -5,7 +5,7 @@ use std::{
     rc::Rc,
 };
 
-use apricot::{app::App, rectangle::Rectangle, render_core::MeshId};
+use apricot::{app::App, geometry::rectangle::Rectangle, render::assets::MeshId};
 use nalgebra_glm::{vec2, vec4, Vec2, Vec4};
 
 use crate::{
@@ -392,7 +392,7 @@ impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
         let cy = self.baseline_y();
         let shape_cy = cy - Self::EVENT_TICK_HEIGHT - 13.0;
 
-        let m = app.mouse_pos;
+        let m = app.input.mouse_pos;
 
         self.hovered = self
             .marks
@@ -416,10 +416,9 @@ impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
             size: vec2(self.rect.size.x, 1.0),
         };
 
-        app.renderer.set_scissor(Some(self.rect));
+        app.renderer.push_clip(self.rect);
 
-        app.renderer.set_color(self.baseline_color);
-        app.renderer.fill_rect(timeline);
+        app.renderer.fill_rect(timeline, self.baseline_color);
 
         // Draw the ticks
         let step = EphemerisTime::from_days(7.0);
@@ -430,20 +429,19 @@ impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
                 pos: vec2(x, timeline_baseline),
                 size: vec2(1.0, TICK_HEIGHT),
             };
-            app.renderer.set_color(self.baseline_color);
-            app.renderer.fill_rect(tick);
+            app.renderer.fill_rect(tick, self.baseline_color);
 
             let mon = et.short_month_name().unwrap_or("???");
             let day = et.day_of_month().unwrap_or("???".into());
             let label = format!("{} {}", mon, day);
-            let font_id = app.renderer.get_current_font_id().unwrap();
-            let font = app.renderer.get_font_from_id(font_id).unwrap();
+            let font_id = app.renderer.get_current_font_id();
+            let font = app.renderer.get_font_from_id(font_id);
             let width = font.measure(&label).x;
 
-            app.renderer.set_color(self.now_color);
             app.renderer.draw_text(
                 vec2(x - width * 0.5, timeline_baseline + TICK_HEIGHT + 6.0),
                 &label,
+                self.now_color,
             );
             et += step;
         }
@@ -465,14 +463,14 @@ impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
                     1.0
                 },
             );
-            app.renderer.set_color(color);
-            app.renderer.fill_rect(event_tick);
+            app.renderer.fill_rect(event_tick, color);
             let (mesh_id, rotation) = timeline_event.kind.shape(app);
-            app.renderer.fill_polygon(
-                mesh_id,
+            app.renderer.fill_poly(
                 vec2(event_tick.pos.x + 1.0, event_tick.pos.y - 10.0),
+                3, // TODO: Make it take the poly desc from the event kind!
                 8.5,
                 rotation,
+                color,
             );
         }
 
@@ -487,17 +485,17 @@ impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
                         size: vec2(1.0, Self::EVENT_TICK_HEIGHT),
                     };
 
-                    app.renderer.set_color(self.now_color);
                     app.renderer.draw_text(
                         vec2(event_tick.pos.x + 15.0, event_tick.pos.y - 3.0),
                         &format!("{} - {}", timeline_event.subject, timeline_event.detail),
+                        self.now_color,
                     );
                     let color = timeline_event.kind.color();
                     let event_label = String::from(timeline_event.kind.describe());
-                    app.renderer.set_color(color);
                     app.renderer.draw_text(
                         vec2(event_tick.pos.x + 15.0, event_tick.pos.y - 18.0),
                         &event_label,
+                        color,
                     );
                 }
             } else {
@@ -511,10 +509,9 @@ impl<Msg: Clone + 'static> Widget<Msg> for Timeline {
             pos: vec2(now_x, self.rect.pos.y),
             size: vec2(2.0, self.rect.size.y),
         };
-        app.renderer.set_color(self.now_color);
-        app.renderer.fill_rect(now);
+        app.renderer.fill_rect(now, self.now_color);
 
-        app.renderer.set_scissor(None);
+        app.renderer.pop_clip();
     }
 
     fn size(&self) -> Vec2 {

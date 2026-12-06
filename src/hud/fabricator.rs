@@ -1,6 +1,6 @@
 use apricot::{
     app::App,
-    font::{Font, FontId},
+    render::{assets::FontId, text::Font},
 };
 use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec2};
@@ -235,7 +235,7 @@ impl FabricatorUi {
 
         const INNER_W: f32 = 280.0;
 
-        let f = app.renderer.get_font_from_id(font).unwrap();
+        let f = app.renderer.get_font_from_id(font);
 
         let desc_lines: Vec<Box<dyn Widget<FabricatorMessages>>> = wrap(&part.desc, INNER_W, &f)
             .into_iter()

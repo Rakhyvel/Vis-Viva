@@ -1,4 +1,4 @@
-use apricot::{app::App, rectangle::Rectangle};
+use apricot::{app::App, geometry::rectangle::Rectangle};
 use nalgebra_glm::{vec2, vec4};
 
 use crate::{
@@ -85,13 +85,10 @@ impl GameOverUi {
 
     pub fn render(&self, app: &App) {
         if self.modal.is_shown() {
-            app.renderer.set_color(vec4(0.0, 0.0, 0.0, 0.6));
-            app.renderer.fill_rect(Rectangle::new(
-                0.0,
-                0.0,
-                app.window_size.x as f32,
-                app.window_size.y as f32,
-            ));
+            app.renderer.fill_rect(
+                Rectangle::new(0.0, 0.0, app.window_size.x as f32, app.window_size.y as f32),
+                vec4(0.0, 0.0, 0.0, 0.6),
+            );
         }
         self.modal.render(app);
     }

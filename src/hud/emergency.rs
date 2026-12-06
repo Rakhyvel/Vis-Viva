@@ -1,4 +1,4 @@
-use apricot::{app::App, font::FontId};
+use apricot::{app::App, render::assets::FontId};
 use hecs::World;
 use nalgebra_glm::{vec2, I32Vec2};
 
