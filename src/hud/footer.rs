@@ -237,7 +237,8 @@ fn event_row(mark: &TimelineMark, accented: bool, app: &App) -> Box<dyn Widget<T
     let left = container!(
         Shape::poly(vec2(28.0, 28.0), sides, mark.kind.color())
             .rotation(rot)
-            .radius(10.0),
+            .radius(10.0)
+            .stroke(10.0 * 0.125),
         container!(
             container!(
                 Label::new(mark.subject.clone(), font, &app.renderer).color(subject_color),

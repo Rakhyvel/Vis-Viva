@@ -111,7 +111,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] make buttons/sliders pause automatically
     - [x] reduce small dot radius to 1.0
     - [x] the panel and footer should probably touch the edge of the screen
-    - [ ] make the footer icons outlines rather than filled
+    - [x] make the footer icons outlines rather than filled
     - [ ] shouldn't be able to click through the dropdown onto the porkchop plot
     - [ ] preserve scroll state
     - [ ] Empty progress bars should not be blue
