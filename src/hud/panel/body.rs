@@ -8,6 +8,7 @@ use crate::{
         units::{EARTH_RADII_PER_AU, KM_PER_EARTH_RADIUS},
     },
     hud::{
+        heading,
         panel::{CommandMessages, PanelCtx},
         stat_row, Section,
     },
@@ -36,6 +37,8 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     let mut widgets: Vec<Box<dyn Widget<CommandMessages>>> = vec![];
 
     if let Ok(parent) = ctx.world.get::<&ParentBody>(selected) {
+        // widgets.push(Box::new(heading("ORBIT", ctx.app)));
+
         let state = ctx.world.get::<&State>(selected).unwrap();
         let parent_body = ctx.world.get::<&Body>(parent.id).unwrap();
 

@@ -89,3 +89,17 @@ pub fn stat_row<Msg: Clone + 'static>(
     .fixed_width(width)
     .padding(vec2(0.0, 0.0))
 }
+
+/// Create a heading that has a bit of top-margin
+pub fn heading<Msg: Clone + 'static>(text: impl Into<BoundText>, app: &App) -> Container<Msg> {
+    let font = app
+        .renderer
+        .get_font_id_from_name("font-small-bold")
+        .unwrap();
+    container![
+        Container::new(vec![]).fixed_size(vec2(0.0, 12.0)), // cheeky little trick for a spacer
+        Label::new(text, font, &app.renderer).color(STYLE.text_secondary),
+    ]
+    .padding(vec2(0.0, 0.0))
+    .gap(0.0)
+}

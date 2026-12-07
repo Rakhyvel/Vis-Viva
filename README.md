@@ -109,6 +109,10 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] small UI fixes
     - [x] UI should consume clicks
     - [x] make buttons/sliders pause automatically
+    - [x] reduce small dot radius to 1.0
+    - [ ] the panel and footer should probably touch the edge of the screen
+    - [ ] make the footer icons outlines rather than filled
+    - [ ] shouldn't be able to click through the dropdown onto the porkchop plot
     - [ ] preserve scroll state
     - [ ] Empty progress bars should not be blue
     - [ ] dont show porkchop plot until its needed
@@ -247,6 +251,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - A skippable intro scene when you start a new game that tells you that you're the AI controlling the station, the backstory, what the goals are
   - [ ] incr craft names, or let people rename them
   - [ ] events should give countdown and absolute datetime
+  - [ ] modal for when things happen, like if a transfer is cancelled because the source ran out
   - [ ] timeline zoom (maybe by dragging the baseline?)
   - [ ] ability to ignore/subscribe to events (like infos)
   - [ ] combined mission planner

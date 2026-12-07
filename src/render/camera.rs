@@ -39,7 +39,7 @@ impl CameraRig {
                 vec3(0.0, 0.0, 1.0),
                 ProjectionKind::Perspective {
                     fov_rad: 67.0f32.to_radians(),
-                    near: 10.0,
+                    near: 0.01,
                     far: 10000000.0,
                 },
             ),

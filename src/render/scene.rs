@@ -85,7 +85,7 @@ fn draw_line_paths(world: &World, origin: FloatingOrigin, app: &App) {
 
 /// Draw all the models that are too small to be seen as their model as dots, so that they're still visible
 fn draw_dots(world: &World, rig: &CameraRig, app: &App) {
-    const SMALL_DOT_RADIUS: f32 = 2.0;
+    const SMALL_DOT_RADIUS: f32 = 1.0;
 
     for (entity, (world_pos, _scene_obj)) in world
         .query::<hecs::Without<(&WorldPosition, &SceneObject), &SurfaceTile>>()

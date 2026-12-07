@@ -65,9 +65,7 @@ pub fn build(
         bindings = section.bindings;
     }
 
-    const MARGIN: f32 = 16.0;
-
-    let panel_h = (ctx.app.window_size.y as f32 - MARGIN * 3.0 - footer_h).max(0.0);
+    let panel_h = (ctx.app.window_size.y as f32 - footer_h + 1.0).max(0.0);
 
     let mut anchor = Anchor::new(
         ScrollContainer::new(
@@ -80,8 +78,7 @@ pub fn build(
                 .min_size(Vec2::new(300.0, panel_h)),
         ),
         AnchorPoint::TopRight,
-    )
-    .margin(vec2(MARGIN, MARGIN));
+    );
     layout(ctx.app, &mut anchor);
     (anchor, bindings)
 }

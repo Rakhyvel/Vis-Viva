@@ -135,17 +135,14 @@ impl Footer {
     }
 
     fn build(&self, app: &App, now: EphemerisTime) -> Anchor<TurnMessages> {
-        const MARGIN: f32 = 16.0;
-
         let mut anchor = Anchor::new(
             Container::new(self.build_widgets(app, now))
                 .padding(vec2(0.0, 0.0))
-                .gap(MARGIN)
+                .gap(-1.0) // squish the timeline and controls so they share the border
                 .cross_align(Align::End)
                 .flow(Flow::Horizontal),
             AnchorPoint::BottomRight,
-        )
-        .margin(vec2(MARGIN, MARGIN));
+        );
         layout(app, &mut anchor);
         anchor
     }
@@ -205,11 +202,17 @@ impl Footer {
         .cross_align(Align::Center)
         .fixed_size(Vec2::new(300.0, 150.0));
 
-        let remaining = app.window_size.x as f32 - turn_controls.measure().x - 16.0 - 32.0;
+        let bar_width = app.window_size.x as f32 - turn_controls.measure().x + 1.0;
 
         vec![
             Box::new(
-                Timeline::new(self.now.clone(), remaining, self.marks.clone()).use_style(&STYLE),
+                container![
+                    Timeline::new(self.now.clone(), bar_width - 16.0, self.marks.clone())
+                        .use_style(&STYLE)
+                ]
+                .background_color(STYLE.surface)
+                .border(STYLE.border, 1.0)
+                .fixed_width(bar_width),
             ),
             Box::new(turn_controls),
         ]
