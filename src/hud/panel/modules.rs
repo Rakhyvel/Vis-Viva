@@ -50,7 +50,6 @@ pub fn module_list(ctx: &PanelCtx, station: Entity) -> Section {
     if number_docked > 1 {
         out.push(
             Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Transfers")
-                .active(ctx.controls_enabled.clone())
                 .on_click(CommandMessages::OpenTransfer { craft: station }),
         );
     }
@@ -300,21 +299,21 @@ fn fabricator_section(ctx: &PanelCtx, module: Entity) -> Section {
             &ctx.app.renderer,
         ));
         out.push(
-            Toggle::new("Enabled:", enabled.clone(), font, &ctx.app.renderer)
-                .on_toggle(CommandMessages::ToggleFabricator {
+            Toggle::new("Enabled:", enabled.clone(), font, &ctx.app.renderer).on_toggle(
+                CommandMessages::ToggleFabricator {
                     fabricator_entity: module,
-                })
-                .active(ctx.controls_enabled.clone()),
+                },
+            ),
         );
         out.push(ProgressBar::new(vec2(WIDTH - 8.0 * 2.0, 12.0)).progress(progress.clone()));
         out.push(Label::new(ready_text, font, &ctx.app.renderer));
         out.push(Label::new(countdown.clone(), font, &ctx.app.renderer));
         out.push(
-            Button::<CommandMessages>::text(vec2(WIDTH - 8.0 * 2.0, 30.0), "Cancel")
-                .active(ctx.controls_enabled.clone())
-                .on_click(CommandMessages::CancelFabricator {
+            Button::<CommandMessages>::text(vec2(WIDTH - 8.0 * 2.0, 30.0), "Cancel").on_click(
+                CommandMessages::CancelFabricator {
                     fabricator_entity: module,
-                }),
+                },
+            ),
         );
 
         out.bindings.push(Binding::new({
@@ -338,7 +337,6 @@ fn fabricator_section(ctx: &PanelCtx, module: Entity) -> Section {
         out.push(
             Button::<CommandMessages>::text(vec2(WIDTH - 8.0 * 2.0, 30.0), "Build...")
                 .look(ButtonLook::accented(&STYLE))
-                .active(ctx.controls_enabled.clone())
                 .on_click(CommandMessages::OpenFabricator {
                     fabricator_entity: module,
                 }),
@@ -383,11 +381,11 @@ fn electrolyzer_section(ctx: &PanelCtx, module: Entity) -> Section {
         &ctx.app.renderer,
     ));
     out.push(
-        Toggle::new("Enabled:", enabled.clone(), font, &ctx.app.renderer)
-            .on_toggle(CommandMessages::ToggleElectrolyzer {
+        Toggle::new("Enabled:", enabled.clone(), font, &ctx.app.renderer).on_toggle(
+            CommandMessages::ToggleElectrolyzer {
                 electrolyzer_entity: module,
-            })
-            .active(ctx.controls_enabled.clone()),
+            },
+        ),
     );
     out.push(Label::new(text.clone(), font, &ctx.app.renderer));
 
@@ -422,11 +420,11 @@ fn miner_section(ctx: &PanelCtx, module: Entity) -> Section {
 
     out.push(Label::new("MINER", font_small_bold, &ctx.app.renderer));
     out.push(
-        Toggle::new("Enabled:", enabled.clone(), font, &ctx.app.renderer)
-            .on_toggle(CommandMessages::ToggleMiner {
+        Toggle::new("Enabled:", enabled.clone(), font, &ctx.app.renderer).on_toggle(
+            CommandMessages::ToggleMiner {
                 miner_entity: module,
-            })
-            .active(ctx.controls_enabled.clone()),
+            },
+        ),
     );
     out.push(Label::new(text.clone(), font, &ctx.app.renderer));
 
@@ -475,7 +473,6 @@ fn docked_craft_section(ctx: &PanelCtx, host: Entity, guest: Entity, view: Docke
     );
     out.push(
         Button::<CommandMessages>::text(vec2(WIDTH - 16.0, 30.0), "Undock")
-            .active(ctx.controls_enabled.clone())
             .on_click(CommandMessages::Undock { entity: guest }),
     );
 

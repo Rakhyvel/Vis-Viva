@@ -223,6 +223,11 @@ impl Sim {
         limits.into_iter().map(|(et, _, _)| et).min()
     }
 
+    pub fn pause(&mut self) {
+        // we don't have to recompute run-until here, and toggle_play does it anyway
+        self.clock.set_paused(true);
+    }
+
     pub fn toggle_play(&mut self) {
         self.recompute_run_until();
         self.clock.set_paused(!self.clock.paused());
@@ -331,5 +336,24 @@ impl Sim {
 
     pub fn drain_effects(&mut self) -> Vec<SimEffect> {
         std::mem::take(&mut self.effects)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pausing_freezes_the_clock() {
+        let mut sim = Sim::new(World::new(), PartRegistry::new());
+        sim.toggle_play();
+        sim.step(1.0);
+        let paused_at = sim.clock().now();
+
+        sim.pause();
+        sim.step(1.0);
+
+        assert!(sim.clock().paused());
+        assert_eq!(sim.clock().now(), paused_at);
     }
 }

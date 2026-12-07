@@ -1,5 +1,3 @@
-use std::{cell::Cell, rc::Rc};
-
 use apricot::{
     app::App,
     ui::{
@@ -51,8 +49,6 @@ pub struct PanelCtx<'a> {
     pub world: &'a World,
     pub parts: &'a PartRegistry,
     pub now: EphemerisTime,
-    /// Only clickable while paused. This changes without a rebuild, so widgets keep a clone.
-    pub controls_enabled: &'a Rc<Cell<bool>>,
 }
 
 pub fn build(

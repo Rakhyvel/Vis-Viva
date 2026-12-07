@@ -108,7 +108,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [x] disable miner if no power
   - [ ] small UI fixes
     - [x] UI should consume clicks
-    - [ ] make buttons/sliders pause automatically
+    - [x] make buttons/sliders pause automatically
     - [ ] preserve scroll state
     - [ ] Empty progress bars should not be blue
     - [ ] dont show porkchop plot until its needed

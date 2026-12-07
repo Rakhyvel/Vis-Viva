@@ -1,7 +1,5 @@
 //! This module is responsible for defining the gameplay scene.
 
-use std::{cell::Cell, rc::Rc};
-
 use apricot::{
     app::{App, Scene, SceneCommand},
     container,
@@ -64,8 +62,6 @@ pub struct Gameplay {
     game_over_ui: GameOverUi,
     emergency_banner: EmergencyBanner,
 
-    /// Buttons in the side panel are only clickable while paused
-    controls_enabled: Rc<Cell<bool>>,
     /// Whether or not all crew are dead
     game_over: bool,
 }
@@ -110,6 +106,7 @@ impl Scene for Gameplay {
         if !modal_open {
             // Handle all the messages from UI
             for msg in recv_msgs(app, &mut self.gui) {
+                self.sim.pause();
                 match msg {
                     CommandMessages::OpenFabricator { fabricator_entity } => {
                         self.fabricator_ui.show(
@@ -170,10 +167,6 @@ impl Scene for Gameplay {
 
         self.sim.step(1.0 / 60.0);
         self.apply_sim_effects(app);
-
-        // Update GUI stuff
-        self.controls_enabled
-            .set(self.sim.clock().paused() && !self.game_over);
 
         if !modal_open {
             self.handle_tab(app);
@@ -286,7 +279,6 @@ impl Gameplay {
             game_over_ui: GameOverUi::new(),
             emergency_banner: EmergencyBanner::new(),
 
-            controls_enabled: Rc::new(Cell::new(false)),
             game_over: false,
         };
 
@@ -403,7 +395,6 @@ impl Gameplay {
                 world: self.sim.world(),
                 parts: self.sim.parts(),
                 now,
-                controls_enabled: &self.controls_enabled,
             };
             let (gui, bindings) =
                 panel::build(&ctx, self.selection.selected_entity(), self.footer.height());

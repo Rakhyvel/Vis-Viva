@@ -34,7 +34,6 @@ pub fn craft_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     if let Ok(_) = ctx.world.get::<&Docking>(selected) {
         out.push(
             Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Undock")
-                .active(ctx.controls_enabled.clone())
                 .on_click(CommandMessages::Undock { entity: selected }),
         );
     } else {
@@ -105,7 +104,6 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
         if !craft.command_scheduled {
             out.push(
                 Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Cancel Mission")
-                    .active(ctx.controls_enabled.clone())
                     .on_click(CommandMessages::CancelCommand { craft: selected }),
             );
         }
@@ -120,7 +118,6 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
         out.push(
             Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Plan Mission...")
                 .look(ButtonLook::accented(&STYLE))
-                .active(ctx.controls_enabled.clone())
                 .on_click(CommandMessages::OpenManeuver { craft: selected }),
         )
     };
