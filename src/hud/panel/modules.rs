@@ -3,7 +3,13 @@ use std::{
     rc::Rc,
 };
 
-use apricot::ui::{Button, ButtonLook, Label, ProgressBar, Toggle, STYLE};
+use apricot::{
+    container,
+    ui::{
+        Align, Button, ButtonLook, Container, Flow, Justify, Label, ProgressBar, Toggle, Widget,
+        STYLE,
+    },
+};
 use hecs::{Entity, World};
 use nalgebra_glm::vec2;
 
@@ -11,7 +17,7 @@ use crate::{
     astro::epoch::EphemerisTime,
     hud::{
         panel::{CommandMessages, PanelCtx},
-        Binding, Section,
+        set_if_changed, stat_row, Binding, Section,
     },
     sim::{
         docking::{dock_tree, free_ports, Docking, PortHost},
@@ -32,9 +38,46 @@ enum DockedView {
     Host,
 }
 
+const WIDTH: f32 = 280.0;
+fn row(
+    left: impl Widget<CommandMessages> + 'static,
+    right: impl Widget<CommandMessages> + 'static,
+) -> Container<CommandMessages> {
+    container![left, right]
+        .flow(Flow::Horizontal)
+        .justify(Justify::SpaceBetween)
+        .cross_align(Align::Center)
+        .fixed_width(WIDTH)
+        .padding(vec2(0.0, 0.0))
+}
+
+fn switch_row(
+    name: &str,
+    power: &Rc<RefCell<String>>,
+    enabled: &Rc<Cell<bool>>,
+    msg: CommandMessages,
+    ctx: &PanelCtx,
+) -> Container<CommandMessages> {
+    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
+    let font_small_bold = ctx
+        .app
+        .renderer
+        .get_font_id_from_name("font-small-bold")
+        .unwrap();
+    row(
+        Label::new(name, font_small_bold, &ctx.app.renderer).color(STYLE.text_secondary),
+        container![
+            Label::new(power.clone(), font, &ctx.app.renderer),
+            Toggle::new("", enabled.clone(), font, &ctx.app.renderer).on_toggle(msg),
+        ]
+        .flow(Flow::Horizontal)
+        .cross_align(Align::Center)
+        .padding(vec2(0.0, 0.0)),
+    )
+}
+
 pub fn module_list(ctx: &PanelCtx, station: Entity) -> Section {
     let mut out = Section::default();
-    const WIDTH: f32 = 280.0;
 
     let font_small_bold = ctx
         .app
@@ -61,7 +104,7 @@ pub fn module_list(ctx: &PanelCtx, station: Entity) -> Section {
     ));
 
     for i in 0..total {
-        out.merge(module_section(ctx, station, i).into_card());
+        out.merge(module_section(ctx, station, i).into_group());
     }
 
     out
@@ -153,13 +196,13 @@ fn solar_panel_section(ctx: &PanelCtx, module: Entity) -> Section {
     let text = Rc::new(RefCell::new(String::new()));
 
     let mut out = Section::default();
-
-    out.push(Label::new(
-        "SOLAR PANEL ARRAY",
-        font_small_bold,
-        &ctx.app.renderer,
+    out.push(stat_row(
+        "Solar array",
+        text.clone(),
+        STYLE.text,
+        WIDTH,
+        ctx.app,
     ));
-    out.push(Label::new(text.clone(), font, &ctx.app.renderer));
 
     out.bindings.push(Binding::new({
         let text = text.clone();
@@ -182,225 +225,160 @@ fn solar_panel_section(ctx: &PanelCtx, module: Entity) -> Section {
 }
 
 fn resource_store_section(ctx: &PanelCtx, module: Entity) -> Section {
-    const WIDTH: f32 = 280.0;
-    let font_small_bold = ctx
-        .app
-        .renderer
-        .get_font_id_from_name("font-small-bold")
-        .unwrap();
-    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
+    let tank = ctx.world.get::<&ResourceStore>(module).unwrap();
+    let status = Rc::new(RefCell::new(String::new()));
+    let fill = Rc::new(Cell::new(0.0));
 
     let mut out = Section::default();
-
-    // Tank info
-    let tank = ctx.world.get::<&ResourceStore>(module).unwrap();
-
-    out.push(Label::new(
-        tank.resource.long_name().to_uppercase().to_string(),
-        font_small_bold,
-        &ctx.app.renderer,
+    out.push(stat_row(
+        tank.resource.long_name(),
+        status.clone(),
+        STYLE.text,
+        WIDTH,
+        ctx.app,
     ));
+    out.push(ProgressBar::new(vec2(WIDTH, 4.0)).progress(fill.clone()));
 
-    let mass = Rc::new(RefCell::new(String::new()));
-    let mass_percentage = Rc::new(Cell::new(0.0));
-    let time_to_zero = Rc::new(RefCell::new(String::new()));
-
-    out.push(Label::new(mass.clone(), font, &ctx.app.renderer).color(STYLE.text));
-    out.push(ProgressBar::new(vec2(WIDTH - 8.0 * 2.0, 12.0)).progress(mass_percentage.clone()));
-    out.push(Label::new(time_to_zero.clone(), font, &ctx.app.renderer).color(STYLE.text));
-
-    out.bindings.push(Binding::new({
-        let mass = mass.clone();
-        let last_m = Cell::new(f32::NAN);
-        let last_mdot = Cell::new(f32::NAN);
-        move |world: &World, now: EphemerisTime| {
+    out.bindings
+        .push(Binding::new(move |world: &World, now: EphemerisTime| {
             let station = world.get::<&Docking>(module).unwrap().host;
             let Ok(t) = world.get::<&ResourceStore>(module) else {
                 return;
             };
-
             let amount = resource_store_amount(world, module, now);
             let rate = station_resource_amount_flow(world, station, t.resource);
-
             let until = |secs: f32| EphemerisTime::from_secs(secs as f64).short_duration();
 
-            let (unit, dunit) = t.resource.presentation_units();
-            let (scale, dscale) = t.resource.presentation_scalars();
-
-            let m = amount * scale;
-            let mdot = rate * dscale;
-            let capacity = t.capacity * scale;
-
-            if m != last_m.get() || mdot != last_mdot.get() {
-                last_m.set(m);
-                last_mdot.set(mdot);
-                *mass.borrow_mut() = format!(
-                    "{}: {:.0}/{:.0} {} ({:+.2} {})",
-                    t.resource.short_name(),
-                    m,
-                    capacity,
-                    unit,
-                    mdot,
-                    dunit
-                );
-                mass_percentage.set(m / capacity);
-                *time_to_zero.borrow_mut() = if m == 0.0 {
+            fill.set(amount / t.capacity);
+            set_if_changed(
+                &status,
+                if amount == 0.0 {
                     "Empty".into()
                 } else if rate < 0.0 {
-                    format!("Empty in {}", until(amount / -rate))
+                    format!("empty in {}", until(amount / -rate))
                 } else if rate > 0.0 && amount < t.capacity {
-                    format!("Full in {}", until((t.capacity - amount) / rate))
+                    format!("full in {}", until((t.capacity - amount) / rate))
                 } else if rate > 0.0 {
-                    "Full - venting".into()
+                    "Venting".into()
                 } else if amount >= t.capacity {
                     "Full".into()
                 } else {
                     "Stable".into()
-                };
-            }
-        }
-    }));
+                },
+            );
+        }));
 
     out
 }
 
 fn fabricator_section(ctx: &PanelCtx, module: Entity) -> Section {
-    const WIDTH: f32 = 280.0;
+    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
     let font_small_bold = ctx
         .app
         .renderer
         .get_font_id_from_name("font-small-bold")
         .unwrap();
-    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
-
     let mut out = Section::default();
 
     let factory = ctx.world.get::<&Factory>(module).unwrap();
-    let enabled = Rc::new(Cell::new(true));
-    let progress = Rc::new(Cell::new(0.0));
-    let countdown = Rc::new(RefCell::new(String::new()));
-    let power_draw = Rc::new(RefCell::new(String::new()));
-
-    out.push(Label::new("FABRICATOR", font_small_bold, &ctx.app.renderer));
-    out.push(Label::new(power_draw.clone(), font, &ctx.app.renderer));
-
-    if let Some(job) = &factory.current_job {
-        let part_name = &ctx.parts.get(job.part_id).unwrap().name;
-
-        let factor = factory_power_factor(ctx.world, module);
-        let ready_text = match job.completion_et(&factory, factor, ctx.now) {
-            Some(et) => format!("Ready: {}", et.as_calendar().unwrap_or("???".into())),
-            None => String::from("Ready:"),
-        };
-
-        out.push(Label::new(
-            format!("Building {}", part_name),
-            font,
-            &ctx.app.renderer,
-        ));
-        out.push(
-            Toggle::new("Enabled:", enabled.clone(), font, &ctx.app.renderer).on_toggle(
-                CommandMessages::ToggleFabricator {
-                    fabricator_entity: module,
-                },
-            ),
-        );
-        out.push(ProgressBar::new(vec2(WIDTH - 8.0 * 2.0, 12.0)).progress(progress.clone()));
-        out.push(Label::new(ready_text, font, &ctx.app.renderer));
-        out.push(Label::new(countdown.clone(), font, &ctx.app.renderer));
-        out.push(
-            Button::<CommandMessages>::text(vec2(WIDTH - 8.0 * 2.0, 30.0), "Cancel").on_click(
-                CommandMessages::CancelFabricator {
-                    fabricator_entity: module,
-                },
-            ),
-        );
-
-        out.bindings.push(Binding::new({
-            move |world: &World, now: EphemerisTime| {
-                let factor = factory_power_factor(world, module);
-                let factory = world.get::<&Factory>(module).unwrap();
-                let job = factory.current_job.as_ref().unwrap();
-                progress.set(job.progress(&factory, factor, now) as f32);
-                let completion_et = job.completion_et(&factory, factor, now);
-                let s = match completion_et {
-                    Some(et) if now >= et => "DONE".into(),
-                    Some(et) => format!("T- {}", (et - now).short_duration()),
-                    None => String::from("T-"),
-                };
-                if *countdown.borrow() != s {
-                    *countdown.borrow_mut() = s;
-                }
-            }
-        }))
-    } else {
-        out.push(
-            Button::<CommandMessages>::text(vec2(WIDTH - 8.0 * 2.0, 30.0), "Build...")
+    let Some(job) = &factory.current_job else {
+        out.push(row(
+            Label::new("Fabricator", font_small_bold, &ctx.app.renderer)
+                .color(STYLE.text_secondary),
+            Button::fit("Build...", font, &ctx.app.renderer, vec2(8.0, 4.0))
                 .look(ButtonLook::accented(&STYLE))
                 .on_click(CommandMessages::OpenFabricator {
                     fabricator_entity: module,
                 }),
-        );
-    }
+        ));
+        return out;
+    };
+    let part_name = ctx.parts.get(job.part_id).unwrap().name.clone();
 
-    out.bindings.push(Binding::new({
-        let text = power_draw.clone();
-        let enabled = enabled.clone();
-        move |world: &World, _now: EphemerisTime| {
-            if let Ok(fab) = world.get::<&Factory>(module) {
-                enabled.set(fab.enabled);
-                let kw = if fab.enabled && fab.current_job.is_some() {
-                    -fab.power_watts
-                } else {
-                    0.0
-                } * Resource::Energy.presentation_scalars().1;
-                *text.borrow_mut() = format!("Power draw: {kw:-.2} kW")
-            }
-        }
-    }));
+    let power = Rc::new(RefCell::new(String::new()));
+    let enabled = Rc::new(Cell::new(true));
+    let progress = Rc::new(Cell::new(0.0));
+    let countdown = Rc::new(RefCell::new(String::new()));
+
+    out.push(switch_row(
+        "Fabricator",
+        &power,
+        &enabled,
+        CommandMessages::ToggleFabricator {
+            fabricator_entity: module,
+        },
+        ctx,
+    ));
+    out.push(row(
+        Label::new(part_name, font, &ctx.app.renderer),
+        Label::new(countdown.clone(), font, &ctx.app.renderer),
+    ));
+    let cancel = Button::fit("Cancel", font, &ctx.app.renderer, vec2(0.0, 0.0))
+        .look(ButtonLook::link(&STYLE))
+        .on_click(CommandMessages::CancelFabricator {
+            fabricator_entity: module,
+        });
+    let bar_width = WIDTH - cancel.measure().x - 8.0;
+    out.push(row(
+        ProgressBar::new(vec2(bar_width, 4.0)).progress(progress.clone()),
+        cancel,
+    ));
+
+    out.bindings
+        .push(Binding::new(move |world: &World, now: EphemerisTime| {
+            let factor = factory_power_factor(world, module);
+            let factory = world.get::<&Factory>(module).unwrap();
+            let job = factory
+                .current_job
+                .as_ref()
+                .expect("the panel rebuilds as soon as a job ends");
+
+            progress.set(job.progress(&factory, factor, now) as f32);
+            set_if_changed(
+                &countdown,
+                match job.completion_et(&factory, factor, now) {
+                    Some(et) if now >= et => "Done".into(),
+                    Some(et) => (et - now).short_duration(),
+                    None => "Stalled".into(),
+                },
+            );
+
+            enabled.set(factory.enabled);
+            let kw = if factory.enabled {
+                -factory.power_watts
+            } else {
+                0.0
+            } * Resource::Energy.presentation_scalars().1;
+            set_if_changed(&power, format!("{kw:.2} kW"));
+        }));
 
     out
 }
 
 fn electrolyzer_section(ctx: &PanelCtx, module: Entity) -> Section {
-    let font_small_bold = ctx
-        .app
-        .renderer
-        .get_font_id_from_name("font-small-bold")
-        .unwrap();
-    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
-
-    let mut out = Section::default();
-
-    let text = Rc::new(RefCell::new(String::new()));
+    let power = Rc::new(RefCell::new(String::new()));
     let enabled = Rc::new(Cell::new(false));
 
-    out.push(Label::new(
-        "ELECTROLYZER",
-        font_small_bold,
-        &ctx.app.renderer,
+    let mut out = Section::default();
+    out.push(switch_row(
+        "Electrolyzer",
+        &power,
+        &enabled,
+        CommandMessages::ToggleElectrolyzer {
+            electrolyzer_entity: module,
+        },
+        ctx,
     ));
-    out.push(
-        Toggle::new("Enabled:", enabled.clone(), font, &ctx.app.renderer).on_toggle(
-            CommandMessages::ToggleElectrolyzer {
-                electrolyzer_entity: module,
-            },
-        ),
-    );
-    out.push(Label::new(text.clone(), font, &ctx.app.renderer));
 
-    out.bindings.push(Binding::new({
-        let text = text.clone();
-        let enabled = enabled.clone();
-        move |world: &World, _now: EphemerisTime| {
+    out.bindings
+        .push(Binding::new(move |world: &World, _now: EphemerisTime| {
             if let Ok(el) = world.get::<&Electrolyzer>(module) {
                 enabled.set(el.enabled);
                 let kw = if el.enabled { -el.power_watts } else { 0.0 }
                     * Resource::Energy.presentation_scalars().1;
-                *text.borrow_mut() = format!("Power draw: {kw:-.2} kW")
+                set_if_changed(&power, format!("{kw:.2} kW"));
             }
-        }
-    }));
+        }));
 
     out
 }
@@ -448,34 +426,32 @@ fn miner_section(ctx: &PanelCtx, module: Entity) -> Section {
 }
 
 fn docked_craft_section(ctx: &PanelCtx, host: Entity, guest: Entity, view: DockedView) -> Section {
-    const WIDTH: f32 = 280.0;
+    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
     let font_small_bold = ctx
         .app
         .renderer
         .get_font_id_from_name("font-small-bold")
         .unwrap();
-    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
+    let (header, other) = match view {
+        DockedView::Guest => ("Docked", guest),
+        DockedView::Host => ("Docked to", host),
+    };
+    let name = &ctx.world.get::<&Named>(other).unwrap().name;
 
     let mut out = Section::default();
-
-    let (header, other) = match view {
-        DockedView::Guest => (format!("DOCKED"), guest),
-        DockedView::Host => (format!("DOCKED TO"), host),
-    };
-
-    out.push(Label::new(header, font_small_bold, &ctx.app.renderer));
-
-    let name = &ctx.world.get::<&Named>(other).unwrap().name;
-    out.push(
-        Button::fit(name, font, &ctx.app.renderer, vec2(0.0, 0.0))
-            .look(ButtonLook::link(&STYLE))
-            .on_click(CommandMessages::SelectEntity { entity: other }),
-    );
-    out.push(
-        Button::<CommandMessages>::text(vec2(WIDTH - 16.0, 30.0), "Undock")
+    out.push(row(
+        container![
+            Label::new(header, font_small_bold, &ctx.app.renderer).color(STYLE.text_secondary),
+            Button::fit(name, font, &ctx.app.renderer, vec2(0.0, 0.0))
+                .look(ButtonLook::link(&STYLE))
+                .on_click(CommandMessages::SelectEntity { entity: other }),
+        ]
+        .flow(Flow::Horizontal)
+        .cross_align(Align::Center)
+        .padding(vec2(0.0, 0.0)),
+        Button::fit("Undock", font, &ctx.app.renderer, vec2(8.0, 4.0))
             .on_click(CommandMessages::Undock { entity: guest }),
-    );
-
+    ));
     out
 }
 
@@ -490,15 +466,13 @@ fn reserved_port_section(ctx: &PanelCtx, fab: Entity, part_id: u64) -> Section {
     let mut out = Section::default();
     let name = ctx.parts.get(part_id).map_or("???", |d| d.name.as_str());
 
-    out.push(Label::new("RESERVED", font_small_bold, &ctx.app.renderer));
-    out.push(Label::new(
-        format!("Building {name}"),
-        font,
-        &ctx.app.renderer,
-    ));
-
     let countdown = Rc::new(RefCell::new(String::new()));
-    out.push(Label::new(countdown.clone(), font, &ctx.app.renderer));
+
+    out.push(row(
+        Label::new(format!("Reserved for {name}"), font, &ctx.app.renderer)
+            .color(STYLE.text_secondary),
+        Label::new(countdown.clone(), font, &ctx.app.renderer),
+    ));
 
     out.bindings.push(Binding::new({
         move |world: &World, now: EphemerisTime| {

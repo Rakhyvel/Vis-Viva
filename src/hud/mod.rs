@@ -65,6 +65,16 @@ impl Section {
             bindings: self.bindings,
         }
     }
+
+    fn into_group(self) -> Section {
+        let group = Container::new(self.widgets)
+            .padding(vec2(0.0, 0.0))
+            .gap(2.0);
+        Section {
+            widgets: vec![Box::new(group)],
+            bindings: self.bindings,
+        }
+    }
 }
 
 pub fn stat_row<Msg: Clone + 'static>(
