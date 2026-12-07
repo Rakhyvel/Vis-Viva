@@ -1,5 +1,6 @@
 use apricot::{
     app::App,
+    container,
     ui::{
         layout, Align, Anchor, AnchorPoint, Button, ButtonLook, Container, Flow, Label, Rule,
         ScrollContainer, Widget, STYLE,
@@ -56,52 +57,62 @@ pub fn build(
     selected: Option<Entity>,
     footer_h: f32,
 ) -> (Anchor<CommandMessages>, Vec<Binding>) {
-    let mut widgets: Vec<Box<dyn Widget<CommandMessages>>> = vec![];
-    let mut bindings = vec![];
-
-    if let Some(selected) = selected {
-        let section = build_selection_widgets(ctx, selected);
-        widgets = section.widgets;
-        bindings = section.bindings;
-    }
-
+    const WIDTH: f32 = 300.0;
     let panel_h = (ctx.app.window_size.y as f32 - footer_h + 1.0).max(0.0);
 
-    let mut anchor = Anchor::new(
-        ScrollContainer::new(
-            Vec2::new(300.0, panel_h),
-            Container::new(widgets)
-                .cross_align(Align::Start)
-                .background_color(STYLE.surface)
-                .border(STYLE.border, 1.0)
-                .padding(vec2(8.0, 8.0))
-                .min_size(Vec2::new(300.0, panel_h)),
+    let (header, section) = match selected {
+        Some(selected) => (
+            build_header(ctx, selected),
+            build_selection_widgets(ctx, selected),
         ),
+        None => (container![], Section::default()),
+    };
+
+    let divider = Rule::horizontal(WIDTH);
+    let scroll_h =
+        (panel_h - header.measure().y - <Rule as Widget<CommandMessages>>::measure(&divider).y)
+            .max(0.0);
+
+    let mut anchor = Anchor::new(
+        container![
+            header,
+            divider,
+            ScrollContainer::new(
+                Vec2::new(WIDTH, scroll_h),
+                Container::new(section.widgets).cross_align(Align::Start),
+            ),
+        ]
+        .padding(vec2(0.0, 0.0))
+        .gap(0.0)
+        .background_color(STYLE.surface)
+        .border(STYLE.border, 1.0)
+        .fixed_size(vec2(WIDTH, panel_h)),
         AnchorPoint::TopRight,
     );
     layout(ctx.app, &mut anchor);
-    (anchor, bindings)
+    (anchor, section.bindings)
 }
 
-fn build_selection_widgets(ctx: &PanelCtx, selected: Entity) -> Section {
-    let mut out = Section::default();
-    const WIDTH: f32 = 280.0;
+fn build_header(ctx: &PanelCtx, selected: Entity) -> Container<CommandMessages> {
     let font_big = ctx.app.renderer.get_font_id_from_name("font-big").unwrap();
-
-    out.push(
-        Container::new(build_crumbs(ctx, selected))
-            .flow(Flow::Horizontal)
-            .cross_align(Align::Center)
-            .padding(vec2(0.0, 0.0)),
-    );
-
     let name = ctx
         .world
         .get::<&Named>(selected)
         .map(|n| n.name.clone())
         .unwrap_or_else(|_| "???".into());
-    out.push(Label::new(name, font_big, &ctx.app.renderer));
-    out.push(Rule::horizontal(WIDTH));
+
+    container![
+        Container::new(build_crumbs(ctx, selected))
+            .flow(Flow::Horizontal)
+            .cross_align(Align::Center)
+            .padding(vec2(0.0, 0.0)),
+        Label::new(name, font_big, &ctx.app.renderer)
+    ]
+    .cross_align(Align::Start)
+}
+
+fn build_selection_widgets(ctx: &PanelCtx, selected: Entity) -> Section {
+    let mut out = Section::default();
 
     if ctx
         .world

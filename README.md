@@ -110,7 +110,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] UI should consume clicks
     - [x] make buttons/sliders pause automatically
     - [x] reduce small dot radius to 1.0
-    - [ ] the panel and footer should probably touch the edge of the screen
+    - [x] the panel and footer should probably touch the edge of the screen
     - [ ] make the footer icons outlines rather than filled
     - [ ] shouldn't be able to click through the dropdown onto the porkchop plot
     - [ ] preserve scroll state
