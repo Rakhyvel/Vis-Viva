@@ -112,53 +112,52 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] reduce small dot radius to 1.0
     - [x] the panel and footer should probably touch the edge of the screen
     - [x] make the footer icons outlines rather than filled
-    - [ ] shouldn't be able to click through the dropdown onto the porkchop plot
+    - [x] shouldn't be able to click through the dropdown onto the porkchop plot
     - [ ] preserve scroll state
-    - [ ] Empty progress bars should not be blue
-    - [ ] dont show porkchop plot until its needed
     - [ ] show `No upcoming events` in event list if there's no upcoming events
     - [ ] space to play/pause, < > to speed down/up, esc to close top modal
     - [ ] Scroll bars
     - [ ] show `unmeasured` in italic instead of `-` for bodies
-    - [ ] collapsible sections, with caret
     - [ ] text size based sizes, rather than raw pixels
 - [ ] Science
   - [ ] Start off with a full Pico docked
+  - Sensors reduce ambiguity. They differ in what they can see, not how well they can see.
+  - Instruments are precise. Uncertainty comes from geoms that look alike to the sensor, not from noisy sensor readings
+  - Don't show sigmas or percentages. Show what's been ruled out and what's left
+  - [ ] geomes (biomes but for geology)
+    - tiles get assigned geomes at worldgen based on hidden params (volatiles, crustal metals, differentiation, temp, noise)
+    - layers: Option<surface dust>, crust, mantle (potentially different sensors see different layers?)
+    - potentially cool rare little modifiers? impacts, exposed veins
+  - [ ] sensor modules
+    - [ ] module card with power draw, range, resolution, observe switch
+    - [ ] continous power draw while observing
+    - [ ] figure out how it samples, can't be each game tick (at 1mo/s thats the whole flyby), probably has to interpolate the orbit
+    - [ ] for each sample: footprint weights W over the tiles in view, one obs per tile
   - [ ] measurements
-    - z = W * X * H^T + epsilon(X)
-      - z is the measurement vector
-      - W is the light-of-sight footprint weights over tiles
-      - X is N_tiles x N_params truth state
-      - H^T is the instrument-sensitivity
-      - epsilon(X) is state-dependent noise
-    - D += (WH)^T R^-1 (WH)
-    - nu += (WH)^T R-1 z
-  - [ ] Hidden parameters to estimate:
-    - [T_surf, ice, maf, depth, rough]
-      - T_surf: surface pressure, ice abundance (smooth, from tile temp map)
-      - ice: water ice mass fraction
-      - maf: mafic rock mass fraction
-      - depth: burial depth (smooth, from tile terrain perlin)
-      - rough: topographic roughness
-  - [ ] H matrix
-    |                      | T_surf | ice | maf | depth | rough |
-    | -------------------- | ------ | --- | --- | ----- | ----- |
-    | IR Spectrometer      | 0.1    | 0.9 | 0.6 |       |       |
-    | IR Radiometer        | 1.0    |     |     | 0.3   | 0.2   | Perhaps add a day/night pair? |
-    | Neutron Spectrometer |        | 1.0 |     | 0.3   |       |
-    | Radar                |        | 0.5 | 0.2 | 0.4   | 0.9   | ambigous on purpose!          |
-  - [ ] Noise
-    - IR Spectrometer returns nothing on an unlit tile
-    - IR Spectrometer noise scales with depth
-    - Optics noise scales with phase angle and slant range
-  - [ ] W
-    - Classic tradeoff of resolution vs coverage, flybys want full coverage, orbits want low eventual resoltuion
-  - [ ] body rotation, axial tilt
-    - allows polar mapping probes to actually exist
-    * axial tilt affects seasons, temps, could have crazy uranus worlds
-    * rotation affects landing and launch delta V
-  - [ ] Add spatial smoothness prior
-  - [ ] Show mean + sigma, never truth. Tile coloring overlays by posterior mean, saturated with confidence
+    - z = h_s(g) + v_tile + e
+      - h_s(g): what a textbook geome `g` looks like to the sensor `s`, read from the layers `s` can see
+      - v_tile ~ N(0, Sigma_gs): how this tile differs from a textbook g. Fixed per tile, not redrawn every obs
+      - e ~ N(0, R_s): _small_ instrument noise
+  - [ ] classifier
+    - for each (tile, sensor): get weighted running mean `z_bar` and total weight `n`, W weights count fractionally
+    - P(g | data) ~ P(g) * prod_s N(z_bar_s; h_s(g), Sigma_gs + R_s / n_s)
+      - more msrs shrink R/n (but which is already small) but never Sigma
+      - lookalike geomes stay lookalikes until a new sensor (potentially) provides a differential half space
+    - P(g) prior comes from the body
+    - [ ] spatial smoothness prior? neighbor's posteriors nudge a tile's prior
+  - [ ] sensors
+        | Sensor | Sees | Depth | Tells apart | Notes |
+        |--------|------|-------|-------------|-------|
+        | IR Spectrometer | mineralogy: Fe, Ti, hydration, ices | surface or crust | mafic vs felsic, ice vs rock | |
+        | IR Radiometer | temperature, thermal inertia | surface or crust | ice vs rock, dust vs bedrock | Perhaps add a day/night pair? |
+        | Neutron Spectrometer | hydrogen | crust | icy/hydrated vs dry | |
+        | Radar | dielectric, roughness, layering | crust and mantle | buried ice, layer depth | ambiguous on purpose! |
+        | Gravimeter | density | mantle | subsurface oceans, differentiation | later |
+  - [ ] Noise and coverage
+    - IR spectrometer returns nothing on an unlit tile
+    - Optics noise scales with phase angle and slant angle
+    - sensor FOV, flybys are wide and coarse, low orbits are narrow and sharp
+  - [ ] test flybys over a geome pair, count samples until the true geome passes 90%
 - [ ] Mining && ISRU
   - A big pull of the game is having lots of resources and ores that spawn exactly where they would in the solar system, with resources that have distinct kinds of uses
   - And refinement chains that give nicer materials the deeper down the chain the user invests
@@ -174,20 +173,11 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [ ] Anorthite: Al + Si + Ca
     - [ ] Quartz: Si
   - [x] station rendevous
+  - [ ] get minerals from geome loot table
   - [ ] when on surface: able to mine ice and ilmenite, into cargo hold and water tank
-    - copy `volatiles = sample_ice_fraction * tidal_ice_retention` into Body from solar_system_gen, use that for the Ice abundance
-    - `crustal_metals = f_iron * (1 - core_mass_fraction)`
-    - tile temp for bodies, colder near poles
-    - terrain, low freq noise map over the tiles
-    - ice = volatiles * tile-temp
-    - ilmenite/magnetite/hematite = maf * differentiation(radius) * differentiation(radius) * mare_weight(terrain) * {ore}_weight
-    - abundance = "total tonnage at that site"
-      - largely uncertain, with high noise floor
-    - availability = "energy per kg"
-      - cheaply inferable, no noise floor, otherwise players get mad. Gambles are **ALWAYS** on reward, never on cost. Never hestiate to randomly reward the player. Never punish the player for something they have no control of/insight into.
-      * for ice: a function of the tile_map and the `rough` param
-      * for ilmenite: a function of atmospheric pressure and surface gravity and the `rough` param
-  - [ ] ability to choose your landing site from what's available underneathe you
+    - abundance = "total tonnage at the site", roller per tile around geome loot table
+    - availability = "energy per kg", probably just scales with depth, its easier to scrape ice off the surface than drill into a subsurface ocean
+  - [ ] ability to choose your landing site on a map from what tiles are underneathe your orbit
   - [ ] surface outpots on tiles (give them solar panels for now)
   - [ ] mining drill bit durability
   - [ ] extraction worsens the availability over time, but the abundance largely stays the same
