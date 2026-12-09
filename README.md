@@ -120,32 +120,56 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [ ] show `unmeasured` in italic instead of `-` for bodies
     - [ ] text size based sizes, rather than raw pixels
 - [ ] Science
-  - [ ] Start off with a full Pico docked
-  - Sensors reduce ambiguity. They differ in what they can see, not how well they can see.
-  - Instruments are precise. Uncertainty comes from geoms that look alike to the sensor, not from noisy sensor readings
-  - Don't show sigmas or percentages. Show what's been ruled out and what's left
-  - [ ] geomes (biomes but for geology)
-    - tiles get assigned geomes at worldgen based on hidden params (volatiles, crustal metals, differentiation, temp, noise)
-    - layers: Option<surface dust>, crust, mantle (potentially different sensors see different layers?)
-    - potentially cool rare little modifiers? impacts, exposed veins
-  - [ ] sensor modules
-    - [ ] module card with power draw, range, resolution, observe switch
-    - [ ] continous power draw while observing
-    - [ ] figure out how it samples, can't be each game tick (at 1mo/s thats the whole flyby), probably has to interpolate the orbit
-    - [ ] for each sample: footprint weights W over the tiles in view, one obs per tile
-  - [ ] measurements
-    - z = h_s(g) + v_tile + e
+  - Rules:
+    - Sensors reduce ambiguity. They differ in what they can see, not how well they can see.
+    - Instruments are precise. Uncertainty comes from geomes that look alike to the sensor, not from noisy sensor readings
+    - Don't show sigmas or percentages. Show what's been ruled out and what's left
+  - [ ] Geomes (biomes but for geology)
+    - every tile is a stack of geomes, one per layer: Option<surface>, crust, mantle
+      - e.g. water ice dust over mafic crust, or exposed mafic crust over a subsurface ocean mantle
+      - potentially cool rare little modifiers later? impacts, exposed veins
+    - [ ] one enum per layer, each variant with its yield weights
+      - surface: water ice dust, regolith, impact ejecta, none (exposed crust)
+      - crust: ice shell, mafic, anorthositic, basaltic, silicate
+      - mantle: rock, subsurface ocean, iron rich
+    - [ ] copy `volatiles` (sample_ice_fraction * tidal_ice_retention) and `crustal_metals` (f_iron * (1 - core_mass_fraction)) onto `Body` in solar_system_gen
+    - [ ] per-tile temperature, colder near the poles
+    - [ ] assign each layer per tile at worldgen, stored next to `TileMap::occupants`
+      - surface from temperature, volatiles, impacts
+      - crust from crustal_metals, differentiation
+      - mantle from volatiles, tidal heating, core mass fraction
+      - low freq value noise for variation
+    - [ ] show the true geomes in the tile panel (for now, maybe toggle with f3)
+    - [ ] `Landed` remembers its tile index
+    - [ ] `miner_kg_per_s` takes its rate from that tile's geome instead of the hardcoded 0.4
+  - [ ] Sensors
+    - [ ] generic ahh `ModuleSpec::Sensor { kind, power_watts, fov_deg, cadence_s }` and a `Sensor { enabled }` component
+    - [ ] module card with power draw, range, resolution, "Observe" switch
+    - [ ] observing draws power in `station_demand_watts`, like the miner
+    - [ ] IR spectrometer module on the Pico
+    - [ ] start off with a full Pico docked
+    - [ ] sampling
+      - each sim step, walk the trajectory flown since the last step at the sensor's cadence, in game time
+      - for each sample, footprint weights W over the tiles inside the FOV, one observation per tile
+    - [ ] IR spectrometer h_s(g) and Sigma_gs
+    - [ ] observation z = h_s(g) + v_tile + e
       - h_s(g): what a textbook geome `g` looks like to the sensor `s`, read from the layers `s` can see
-      - v_tile ~ N(0, Sigma_gs): how this tile differs from a textbook g. Fixed per tile, not redrawn every obs
+      - v_tile ~ N(0, Sigma_gs): how this tile differs from a textbook g. Fixed per tile (seeded from the tile index), not redrawn every obs
       - e ~ N(0, R_s): _small_ instrument noise
-  - [ ] classifier
-    - for each (tile, sensor): get weighted running mean `z_bar` and total weight `n`, W weights count fractionally
-    - P(g | data) ~ P(g) * prod_s N(z_bar_s; h_s(g), Sigma_gs + R_s / n_s)
-      - more msrs shrink R/n (but which is already small) but never Sigma
-      - lookalike geomes stay lookalikes until a new sensor (potentially) provides a differential half space
-    - P(g) prior comes from the body
+    - [ ] for each (body, tile, sensor), weighted running mean `z_bar` and total weight `n`, W weights count fractionally
+  - [ ] Classifier
+    - [ ] posterior per tile, computed on demand from the running means
+      - P(g | data) ~ P(g) * prod_s N(z_bar_s; h_s(g), Sigma_gs + R_s / n_s)
+      - more obs shrink R/n (which is already small) but never Sigma
+      - lookalike geomes stay lookalikes until a new sensor gives a different view
+    - [ ] body prior P(g) from what the player can know (category, density, distance), not the hidden params
+    - [ ] tile states: unknown (no data), candidates (everything above ~5%), identified (top above 90%)
     - [ ] spatial smoothness prior? neighbor's posteriors nudge a tile's prior
-  - [ ] sensors
+  - [ ] Knowledge UI
+    - [ ] tile overlay colored by the top candidate, saturated by how sure, unknown tiles grey
+    - [ ] selected tile in the panel: "Mafic highlands or silicate foothills", expected minerals as abundant / common / trace
+    - [ ] body panel: identified / candidates / unknown tile counts
+  - [ ] More sensors, each one splitting a lookalike pair the others can't
         | Sensor | Sees | Depth | Tells apart | Notes |
         |--------|------|-------|-------------|-------|
         | IR Spectrometer | mineralogy: Fe, Ti, hydration, ices | surface or crust | mafic vs felsic, ice vs rock | |
@@ -153,30 +177,45 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
         | Neutron Spectrometer | hydrogen | crust | icy/hydrated vs dry | |
         | Radar | dielectric, roughness, layering | crust and mantle | buried ice, layer depth | ambiguous on purpose! |
         | Gravimeter | density | mantle | subsurface oceans, differentiation | later |
-  - [ ] Noise and coverage
-    - IR spectrometer returns nothing on an unlit tile
-    - Optics noise scales with phase angle and slant angle
-    - sensor FOV, flybys are wide and coarse, low orbits are narrow and sharp
-  - [ ] test flybys over a geome pair, count samples until the true geome passes 90%
+    - [ ] IR radiometer
+    - [ ] neutron spectrometer
+    - [ ] radar
+    - [ ] gravimeter
+  - [ ] Noise
+    - [ ] IR spectrometer returns nothing on an unlit tile
+    - [ ] optics noise scales with phase angle and slant angle
 - [ ] Mining && ISRU
   - A big pull of the game is having lots of resources and ores that spawn exactly where they would in the solar system, with resources that have distinct kinds of uses
   - And refinement chains that give nicer materials the deeper down the chain the user invests
     - ilmenite -> could just be used as regolith for greenhouses
     - OR smelt ilmenite -> Fe, and TiO2 used for paints
     - OR refine TiO2 -> Ti, very useful as a metal
-  - [ ] miners mine resource items that go into an invetory (ice for water, etc), that are processed into fluid resources
-  - [ ] inventory transfer modal
-  - [ ] Metallic ores that give different ratios of metal
+  - Rules:
+    - Every resource should have a useful role somewhere in the system, and preferably a secondary use that competes with its first.
+    - The byproducts of processes are always useful.
+    - Natural resources are clustered by geome, which comes from the hidden params, so they imperfectly overlap.
+  - [x] station rendevous
+  - [ ] Abundance and availability per tile
+    - [ ] abundance is the total tonnage at the site, rolled per tile around its geome's yield table at worldgen
+    - [ ] availability is the energy per kg, from layer depth
+    - [ ] miner output scales with abundance, its power cost with availability
+  - [ ] Mined items
+    - [ ] miners mine resource items into an inventory (ice for water, etc), processed into fluid resources
+    - [ ] inventory transfer modal
+    - [ ] when on surface, able to mine ice and ilmenite, into cargo hold and water tank
+  - [ ] Metallic ores that give different ratios of metal. Each one is a row in the geome yield tables
     - [ ] Ilmenite: Fe + Ti
     - [ ] Magnetite/Hematite: Fe
     - [ ] Olivine: Mg + Fe + Si
     - [ ] Anorthite: Al + Si + Ca
     - [ ] Quartz: Si
-  - [x] station rendevous
-  - [ ] get minerals from geome loot table
-  - [ ] when on surface: able to mine ice and ilmenite, into cargo hold and water tank
-    - abundance = "total tonnage at the site", roller per tile around geome loot table
-    - availability = "energy per kg", probably just scales with depth, its easier to scrape ice off the surface than drill into a subsurface ocean
+  - [ ] Landing
+    - [ ] map view, I guess? all the tris splatted out, probably with geome overlays and stuff
+    - [ ] choose your landing site on a map from the tiles under your orbit
+    - [ ] surface outposts on tiles (give them solar panels for now)
+  - [ ] Wear
+    - [ ] mining drill bit durability
+    - [ ] extraction worsens the availability over time, but the abundance largely stays the same
   - [ ] ability to choose your landing site on a map from what tiles are underneathe your orbit
   - [ ] surface outpots on tiles (give them solar panels for now)
   - [ ] mining drill bit durability
