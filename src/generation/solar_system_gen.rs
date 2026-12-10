@@ -15,6 +15,8 @@ const DENSITY_IRON_G_CM3: f64 = 7.8;
 const DENSITY_ROCK_G_CM3: f64 = 3.5;
 const DENSITY_ICE_G_CM3: f64 = 0.92;
 
+const BULK_IRON: f64 = 0.35; // rocky bodies are about a third iron overall
+
 pub struct BodySystem {
     pub(crate) planet: (Body, State),
     pub(crate) moons: Vec<(Body, State)>,
@@ -228,7 +230,8 @@ fn generate_planet(
         core_mass_fraction.unwrap_or(sample_core_mass_fraction(rng, dist_from_sun));
     let volatiles = sample_ice_fraction(dist_from_sun, body_radius) * ice_retention;
     let f_iron = core_mass_fraction * (1.0 - volatiles);
-    let crustal_metals = f_iron * (1.0 - core_mass_fraction);
+    // oxygen binds to iron in development and prevents it from sinking to the core
+    let crustal_metals = (BULK_IRON - core_mass_fraction).max(0.0) * (1.0 - volatiles);
     let density = estimate_density(body_radius, f_iron, volatiles);
     let rotation_period_hours =
         rotation_period_hours.unwrap_or(sample_rotation_period_hours(rng, body_radius));
@@ -262,6 +265,7 @@ fn generate_planet(
         core_mass_fraction,
         volatiles,
         crustal_metals,
+        tidal_heating: 1.0 - ice_retention, // tides boil off a moon's ice TODO: Real tidal heating drops off much faster than this
         magnetic_field,
         density,
         mu,

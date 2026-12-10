@@ -18,6 +18,7 @@ pub struct Body {
     pub core_mass_fraction: f64, // how much the core takes up the mass of the body
     pub volatiles: f64,          // ice mass frac
     pub crustal_metals: f64,     // (crustal!) iron mass frac
+    pub tidal_heating: f64,      // motion of the ocean, or whatever
     pub magnetic_field: bool,
     pub density: f64, // In g/cm^3
     pub mu: f64,      // In (earth radii)^3 * years^-2

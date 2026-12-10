@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use hecs::{Entity, World};
 use nalgebra_glm::vec3;
+use rand::Rng;
 
 use crate::{
     astro::{epoch::EphemerisTime, state::State, units::SUN_MU},
@@ -9,6 +10,7 @@ use crate::{
     sim::{
         bodies::{Body, Category, TileMap, TileSets},
         docking::{Docking, PortHost},
+        geomes,
         hierarchy::{Named, ParentBody},
         industry::Factory,
         life_support::Station,
@@ -27,6 +29,7 @@ pub struct NewGame {
 }
 
 pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
+    let mut rng = rand::thread_rng();
     let mut world = World::new();
     let lexicon = Lexicon::read("res/names.lex");
 
@@ -42,6 +45,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
             core_mass_fraction: 0.0,
             volatiles: 0.0,
             crustal_metals: 0.0,
+            tidal_heating: 0.0,
             magnetic_field: true,
             density: 1.0,
             mu: SUN_MU,
@@ -52,6 +56,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
         },
         None,
         tile_sets,
+        &mut rng,
     );
 
     let mut bodies = vec![sun];
@@ -245,11 +250,14 @@ fn spawn_body(
     named: Named,
     parent: Option<ParentBody>,
     tile_sets: &TileSets,
+    rng: &mut impl Rng,
 ) -> Entity {
     let tiles = body
         .tile_class()
         .map(|class| tile_sets.for_class(class).clone())
         .unwrap_or_default();
+    let tile_map = TileMap::new(tiles);
+    let true_geomes = geomes::assign(&body, &tile_map, rng);
 
     let entity = world.spawn((
         WorldPosition {
@@ -261,7 +269,8 @@ fn spawn_body(
         PartInventory {
             parts: HashMap::new(),
         },
-        TileMap::new(tiles),
+        tile_map,
+        true_geomes,
     ));
     if let Some(parent) = parent {
         world.insert_one(entity, parent).unwrap()
