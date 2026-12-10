@@ -11,9 +11,11 @@ pub struct Body {
     pub body_radius: f64, // In earth radii
     pub rotation_period_hours: f64,
     pub rotation: f64,
-    pub atmos_pressure: f64, // In bar
-    pub temperature: f64,    // In K
-    pub core_mass_fraction: f64,
+    pub atmos_pressure: f64,     // In bar
+    pub temperature: f64,        // In K
+    pub core_mass_fraction: f64, // how much the core takes up the mass of the body
+    pub volatiles: f64,          // ice mass frac
+    pub crustal_metals: f64,     // (crustal!) iron mass frac
     pub magnetic_field: bool,
     pub density: f64, // In g/cm^3
     pub mu: f64,      // In (earth radii)^3 * years^-2

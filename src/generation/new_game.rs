@@ -40,6 +40,8 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
             atmos_pressure: 1000000.0,
             temperature: 5778.0,
             core_mass_fraction: 0.0,
+            volatiles: 0.0,
+            crustal_metals: 0.0,
             magnetic_field: true,
             density: 1.0,
             mu: SUN_MU,

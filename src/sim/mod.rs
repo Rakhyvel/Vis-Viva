@@ -23,6 +23,7 @@ pub mod bodies;
 pub mod clock;
 pub mod docking;
 pub mod events;
+pub mod geomes;
 pub mod hierarchy;
 pub mod industry;
 pub mod life_support;

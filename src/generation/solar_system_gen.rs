@@ -226,12 +226,10 @@ fn generate_planet(
     let body_radius = body_radius.unwrap_or(sample_radius_with_au(rng, category_dist));
     let core_mass_fraction =
         core_mass_fraction.unwrap_or(sample_core_mass_fraction(rng, dist_from_sun));
-    let density = estimate_density(
-        core_mass_fraction,
-        dist_from_sun,
-        body_radius,
-        ice_retention,
-    );
+    let volatiles = sample_ice_fraction(dist_from_sun, body_radius) * ice_retention;
+    let f_iron = core_mass_fraction * (1.0 - volatiles);
+    let crustal_metals = f_iron * (1.0 - core_mass_fraction);
+    let density = estimate_density(body_radius, f_iron, volatiles);
     let rotation_period_hours =
         rotation_period_hours.unwrap_or(sample_rotation_period_hours(rng, body_radius));
     let category = categorize_planet(body_radius);
@@ -262,6 +260,8 @@ fn generate_planet(
         temperature,
         atmos_pressure,
         core_mass_fraction,
+        volatiles,
+        crustal_metals,
         magnetic_field,
         density,
         mu,
@@ -331,16 +331,9 @@ fn sample_core_mass_fraction(rng: &mut impl Rng, orbital_radius_au: f64) -> f64 
     (base + variation).clamp(0.05, 0.7)
 }
 
-fn estimate_density(
-    core_mass_fraction: f64,
-    dist_from_sun: f64,
-    body_radius: f64,
-    ice_retention: f64,
-) -> f64 {
+fn estimate_density(body_radius: f64, f_iron: f64, f_ice: f64) -> f64 {
     let category = categorize_planet(body_radius);
 
-    let f_ice = sample_ice_fraction(dist_from_sun, body_radius) * ice_retention;
-    let f_iron = core_mass_fraction * (1.0 - f_ice);
     let f_rock = 1.0 - f_iron - f_ice;
 
     let base = mix_density(f_iron, f_rock, f_ice);
@@ -482,4 +475,36 @@ fn categorize_planet(radius: f64) -> Category {
 /// Get the bulk density of a body based on its composition
 fn mix_density(f_iron: f64, f_rock: f64, f_ice: f64) -> f64 {
     1.0 / (f_iron / DENSITY_IRON_G_CM3 + f_rock / DENSITY_ROCK_G_CM3 + f_ice / DENSITY_ICE_G_CM3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn planet_at(au: f64, ice_retention: f64) -> Body {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        generate_planet(
+            &mut rng,
+            au,
+            PLANET_MASS_CATEGORIES,
+            Some(0.5),
+            None,
+            None,
+            ice_retention,
+        )
+    }
+
+    #[test]
+    fn nothing_is_icy_inside_the_ice_line() {
+        assert_eq!(planet_at(1.0, 1.0).volatiles, 0.0);
+    }
+
+    #[test]
+    fn tidal_heating_dries_a_moon_and_leaves_more_room_for_metal() {
+        let icy = planet_at(10.0, 1.0);
+        let dry = planet_at(10.0, 0.0);
+        assert!(icy.volatiles > 0.0);
+        assert_eq!(dry.volatiles, 0.0);
+        assert!(icy.crustal_metals < dry.crustal_metals);
+    }
 }

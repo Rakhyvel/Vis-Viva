@@ -128,11 +128,11 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - every tile is a stack of geomes, one per layer: Option<surface>, crust, mantle
       - e.g. water ice dust over mafic crust, or exposed mafic crust over a subsurface ocean mantle
       - potentially cool rare little modifiers later? impacts, exposed veins
-    - [ ] one enum per layer, each variant with its yield weights
+    - [x] one enum per layer, each variant with its yield weights
       - surface: water ice dust, regolith, impact ejecta, none (exposed crust)
       - crust: ice shell, mafic, anorthositic, basaltic, silicate
       - mantle: rock, subsurface ocean, iron rich
-    - [ ] copy `volatiles` (sample_ice_fraction * tidal_ice_retention) and `crustal_metals` (f_iron * (1 - core_mass_fraction)) onto `Body` in solar_system_gen
+    - [x] copy `volatiles` (sample_ice_fraction * tidal_ice_retention) and `crustal_metals` (f_iron * (1 - core_mass_fraction)) onto `Body` in solar_system_gen
     - [ ] per-tile temperature, colder near the poles
     - [ ] assign each layer per tile at worldgen, stored next to `TileMap::occupants`
       - surface from temperature, volatiles, impacts
@@ -195,6 +195,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - The byproducts of processes are always useful.
     - Natural resources are clustered by geome, which comes from the hidden params, so they imperfectly overlap.
   - [x] station rendevous
+  - [ ] add yielf weights per geome variant
   - [ ] Abundance and availability per tile
     - [ ] abundance is the total tonnage at the site, rolled per tile around its geome's yield table at worldgen
     - [ ] availability is the energy per kg, from layer depth
