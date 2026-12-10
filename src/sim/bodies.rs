@@ -1,3 +1,5 @@
+use std::f64::consts::PI;
+
 use apricot::geometry::tri::Tri;
 use hecs::Entity;
 use nalgebra_glm::DVec3;
@@ -69,6 +71,28 @@ impl Body {
             Some(TileClass::Dwarf)
         }
     }
+
+    pub fn surface_temperature(&self, latitude: f64) -> f64 {
+        // transport scales with pressure * day length^2 (Williams & Kasting 1997), calibrated on Earth
+        const STEFAN_BOLTZMANN: f64 = 5.670e-8; // W m^-2 K^-4
+        /// How well Earth's atmosphere carries heat poleward, in W m^-2 K^-1
+        const EARTH_HEAT_TRANSPORT: f64 = 0.6;
+        /// The floor of the Moon's permanently shadowed craters, kept warm by the interior
+        const COLDEST_SURFACE_K: f64 = 25.0;
+
+        // average sunlight, relative to body's average
+        let sunlight = 4.0 / PI * latitude.cos();
+
+        // W m^-2 per K, how much more a warmer patch radiates, and how much the air carries away
+        let cooling = 4.0 * STEFAN_BOLTZMANN * self.temperature.powi(3);
+        let transport = EARTH_HEAT_TRANSPORT
+            * self.atmos_pressure
+            * (self.rotation_period_hours / 24.0).powi(2);
+        let kept = cooling / (cooling + 6.0 * transport);
+
+        let emitted = 1.0 + kept * (sunlight - 1.0);
+        (self.temperature * emitted.powf(0.25)).max(COLDEST_SURFACE_K)
+    }
 }
 
 /// Tags a building entity with the tile index it occupies on its parent body
@@ -113,6 +137,12 @@ impl TileMap {
         let dir: DVec3 = ((t.v0() + t.v1() + t.v2()) / 3.0_f32).normalize().cast();
         dir * radius
     }
+
+    /// Get the latitude of `index`th tile, in radians
+    pub fn latitude(&self, index: u32) -> f64 {
+        let dir = self.tile_offset(index, 1.0);
+        dir.z.atan2(dir.x.hypot(dir.y))
+    }
 }
 
 pub struct TileSets {
@@ -128,5 +158,67 @@ impl TileSets {
             TileClass::Sub => &self.sub,
             TileClass::Large => &self.large,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn body(atmos_pressure: f64, rotation_period_hours: f64, temperature: f64) -> Body {
+        Body {
+            category: Category::EarthLike,
+            body_radius: 1.0,
+            rotation_period_hours,
+            rotation: 0.0,
+            atmos_pressure,
+            temperature,
+            core_mass_fraction: 0.3,
+            volatiles: 0.0,
+            crustal_metals: 0.2,
+            magnetic_field: false,
+            density: 5.5,
+            mu: 0.0,
+        }
+    }
+
+    #[test]
+    fn an_airless_body_has_cold_poles() {
+        let moon = body(1e-12, 708.0, 270.0);
+        assert!(
+            moon.surface_temperature(0.0) - moon.surface_temperature(80f64.to_radians()) > 80.0
+        );
+    }
+
+    #[test]
+    fn a_thick_slow_atmosphere_evens_it_out() {
+        let venus = body(92.0, 5832.0, 737.0);
+        assert!(
+            (venus.surface_temperature(0.0) - venus.surface_temperature(80f64.to_radians())).abs()
+                < 1.0
+        );
+    }
+
+    #[test]
+    fn earth_comes_out_close_to_the_real_thing() {
+        let earth = body(1.0, 24.0, 288.0);
+        assert!((290.0..310.0).contains(&earth.surface_temperature(0.0)));
+        assert!((215.0..255.0).contains(&earth.surface_temperature(PI / 2.0)));
+    }
+
+    #[test]
+    fn the_atmosphere_moves_heat_without_making_any() {
+        let earth = body(1.0, 24.0, 288.0);
+        let n = 1000;
+        let mean_emitted = (0..n)
+            .map(|i| {
+                let latitude = -PI / 2.0 + (i as f64 + 0.5) * PI / n as f64;
+                earth.surface_temperature(latitude).powi(4) * latitude.cos()
+            })
+            .sum::<f64>()
+            * PI
+            / n as f64
+            / 2.0;
+        assert!((mean_emitted / 288f64.powi(4) - 1.0).abs() < 1e-3);
     }
 }

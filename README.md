@@ -133,7 +133,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
       - crust: ice shell, mafic, anorthositic, basaltic, silicate
       - mantle: rock, subsurface ocean, iron rich
     - [x] copy `volatiles` (sample_ice_fraction * tidal_ice_retention) and `crustal_metals` (f_iron * (1 - core_mass_fraction)) onto `Body` in solar_system_gen
-    - [ ] per-tile temperature, colder near the poles
+    - [x] per-tile temperature, colder near the poles
     - [ ] assign each layer per tile at worldgen, stored next to `TileMap::occupants`
       - surface from temperature, volatiles, impacts
       - crust from crustal_metals, differentiation
