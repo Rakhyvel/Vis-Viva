@@ -134,6 +134,9 @@ impl Scene for Gameplay {
                     CommandMessages::ToggleMiner { miner_entity } => {
                         self.sim.toggle_miner(miner_entity);
                     }
+                    CommandMessages::ToggleSensor { sensor_entity } => {
+                        self.sim.toggle_sensor(sensor_entity);
+                    }
                     CommandMessages::Undock { entity } => {
                         self.sim.undock(entity);
                     }

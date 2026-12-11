@@ -14,20 +14,23 @@ use hecs::{Entity, World};
 use nalgebra_glm::vec2;
 
 use crate::{
-    astro::epoch::EphemerisTime,
+    astro::{epoch::EphemerisTime, units::KM_PER_EARTH_RADIUS},
     hud::{
         panel::{CommandMessages, PanelCtx},
         set_if_changed, stat_row, Binding, Section,
     },
     sim::{
+        bodies::Body,
         docking::{dock_tree, free_ports, Docking, PortHost},
-        hierarchy::Named,
+        hierarchy::{Named, ParentBody},
         industry::{factory_power_factor, Factory},
         propulsion::Craft,
         resources::{
             resource_store_amount, station_r_au, station_resource_amount_flow, Electrolyzer, Miner,
             Resource, ResourceStore, SolarPanel,
         },
+        sensor::Sensor,
+        world_position::WorldPosition,
     },
 };
 
@@ -141,6 +144,8 @@ fn module_section(ctx: &PanelCtx, host: Entity, i: u32) -> Section {
             out.merge(electrolyzer_section(ctx, module));
         } else if ctx.world.get::<&Miner>(module).is_ok() {
             out.merge(miner_section(ctx, module));
+        } else if ctx.world.get::<&Sensor>(module).is_ok() {
+            out.merge(sensor_section(ctx, module));
         } else if ctx.world.get::<&Craft>(module).is_ok() {
             out.merge(docked_craft_section(ctx, host, module, DockedView::Guest));
         } else {
@@ -421,6 +426,75 @@ fn miner_section(ctx: &PanelCtx, module: Entity) -> Section {
             }
         }
     }));
+
+    out
+}
+
+fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
+    let instrument = ctx.world.get::<&Sensor>(module).unwrap().instrument;
+    let power = Rc::new(RefCell::new(String::new()));
+    let enabled = Rc::new(Cell::new(false));
+    let range = Rc::new(RefCell::new(String::new()));
+    let resolution = Rc::new(RefCell::new(String::new()));
+
+    let mut out = Section::default();
+    out.push(switch_row(
+        instrument.name(),
+        &power,
+        &enabled,
+        CommandMessages::ToggleSensor {
+            sensor_entity: module,
+        },
+        ctx,
+    ));
+    out.push(stat_row("Range", range.clone(), STYLE.text, WIDTH, ctx.app));
+    out.push(stat_row(
+        "Resolution",
+        resolution.clone(),
+        STYLE.text,
+        WIDTH,
+        ctx.app,
+    ));
+
+    out.bindings
+        .push(Binding::new(move |world: &World, _now: EphemerisTime| {
+            let Ok(sensor) = world.get::<&Sensor>(module) else {
+                return;
+            };
+            enabled.set(sensor.enabled);
+            let kw = if sensor.enabled {
+                -sensor.power_watts
+            } else {
+                0.0
+            } * Resource::Energy.presentation_scalars().1;
+            set_if_changed(&power, format!("{kw:.2} kW"));
+
+            let craft = world
+                .get::<&Docking>(module)
+                .expect("modules are docked to a craft")
+                .host;
+            let parent = world
+                .get::<&ParentBody>(craft)
+                .expect("crafts have a parent body")
+                .id;
+            let craft_pos = world
+                .get::<&WorldPosition>(craft)
+                .expect("crafts have a world position")
+                .pos;
+            let body_pos = world
+                .get::<&WorldPosition>(parent)
+                .expect("bodies have a world position")
+                .pos;
+            let radius = world
+                .get::<&Body>(parent)
+                .expect("parents are bodies")
+                .body_radius;
+
+            let distance = (craft_pos - body_pos).norm();
+            let km = |er: f64| format!("{:.0} km", er * KM_PER_EARTH_RADIUS);
+            set_if_changed(&range, km(distance - radius));
+            set_if_changed(&resolution, km(sensor.footprint_width(distance, radius)));
+        }));
 
     out
 }

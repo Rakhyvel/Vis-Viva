@@ -15,6 +15,7 @@ use crate::{
         parts::PartRegistry,
         propulsion::Craft,
         resources::{next_reservoir_limits, Electrolyzer, Miner, Pool, Resource},
+        sensor::Sensor,
         transfer::{transfer_rate, Transfer},
     },
 };
@@ -283,6 +284,12 @@ impl Sim {
         self.commit(self.host_of(e));
         let mut miner = self.world().get::<&mut Miner>(e).unwrap();
         miner.enabled = !miner.enabled
+    }
+
+    pub fn toggle_sensor(&mut self, e: Entity) {
+        self.commit(self.host_of(e));
+        let mut sensor = self.world.get::<&mut Sensor>(e).unwrap();
+        sensor.enabled = !sensor.enabled
     }
 
     pub fn assign_command(&mut self, craft: Entity, cmd: Command) {

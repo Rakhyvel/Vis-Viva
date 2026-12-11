@@ -37,6 +37,7 @@ pub enum CommandMessages {
     ToggleFabricator { fabricator_entity: Entity },
     ToggleElectrolyzer { electrolyzer_entity: Entity },
     ToggleMiner { miner_entity: Entity },
+    ToggleSensor { sensor_entity: Entity },
     CancelCommand { craft: Entity },
     Undock { entity: Entity },
     SelectEntity { entity: Entity },

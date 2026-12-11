@@ -115,6 +115,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] shouldn't be able to click through the dropdown onto the porkchop plot
     - [ ] preserve scroll state
     - [ ] show `No upcoming events` in event list if there's no upcoming events
+    - [ ] show a warning if a resource is only degraded, not completley out, instead of showing a stop sign
     - [ ] space to play/pause, < > to speed down/up, esc to close top modal
     - [ ] Scroll bars
     - [ ] show `unmeasured` in italic instead of `-` for bodies
@@ -143,13 +144,17 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] `Landed` remembers its tile index
   - [ ] Sensors
     - [x] generic ahh `ModuleSpec::Sensor { kind, power_watts, fov_deg, cadence_s }` and a `Sensor { enabled }` component
-    - [ ] module card with power draw, range, resolution, "Observe" switch
+    - [x] module card with power draw, range, resolution, "Observe" switch
     - [ ] observing draws power in `station_demand_watts`, like the miner
     - [ ] IR spectrometer module on the Pico
     - [ ] start off with a full Pico docked
+    - [ ] sensor view on the card: an N×N grid of rays over the FOV, each pixel space, a tile (shaded per tile), or outside the FOV
+      - the sampler reuses the same rays, counting hits per tile for W
+      - replaces the range and resolution numbers
     - [ ] sampling
       - each sim step, walk the trajectory flown since the last step at the sensor's cadence, in game time
       - for each sample, footprint weights W over the tiles inside the FOV, one observation per tile
+      - up is perpendicular to the craft's (or root craft's when docked) orbital plane, whichever dir matches the camera's up vector
     - [ ] IR spectrometer h_s(g) and Sigma_gs
     - [ ] observation z = h_s(g) + v_tile + e
       - h_s(g): what a textbook geome `g` looks like to the sensor `s`, read from the layers `s` can see
@@ -321,6 +326,8 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] win if you beam a message back to earth, huge amount of power, megaproject
 - [ ] Misc polish
   - [ ] spherical planets with textures and normal maps from geomes, keep tiles as projected icosphere
+  - [ ] render icon of the body in the panel
+  - [ ] what a sensor actually sees in the card! rendered on GPU
   - [ ] use the HYG star database csv instead of generating random stars
   - [ ] sounds whenever stuff commits or changes
     - [ ] little SSTV header chirp whenever you take a measurement with a probe
