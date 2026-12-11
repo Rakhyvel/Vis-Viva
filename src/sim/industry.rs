@@ -280,7 +280,8 @@ pub fn complete_due_jobs(
                     .reserved_port
                     .expect("builds that need a port reserved one when queued")
             };
-            deliver_craft(world, parent, &def, host_port, now, effects);
+            let craft = deliver_craft(world, parent, &def, host_port, now);
+            effects.push(SimEffect::CraftSpawned { craft });
         } else {
             let mut part_inventory = world.get::<&mut PartInventory>(parent).unwrap();
             part_inventory.add(part_id, 1);
@@ -294,14 +295,13 @@ pub fn complete_due_jobs(
     }
 }
 
-fn deliver_craft(
+pub fn deliver_craft(
     world: &mut World,
     station: Entity,
     def: &PartDef,
     host_port: u32,
     now: EphemerisTime,
-    effects: &mut Vec<SimEffect>,
-) {
+) -> Entity {
     let parent = *world.get::<&ParentBody>(station).unwrap();
 
     let craft = spawn_craft(
@@ -312,7 +312,6 @@ fn deliver_craft(
         parent,
         world,
     );
-    effects.push(SimEffect::CraftSpawned { craft });
 
     world
         .insert_one(
@@ -386,6 +385,8 @@ fn deliver_craft(
             },
         )
         .expect("part loading guarantees craft have a spare port for docking");
+
+    craft
 }
 
 #[cfg(test)]

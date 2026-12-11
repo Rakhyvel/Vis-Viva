@@ -257,7 +257,9 @@ impl Gameplay {
 
         for &craft in &crafts {
             attach_craft_model(&mut world, &app.renderer, &mut models, craft);
-            redraw_orbit(&mut world, craft, None);
+            if world.get::<&State>(craft).is_ok() {
+                redraw_orbit(&mut world, craft, None);
+            }
         }
 
         let mut selection = SelectionState::new(crafts, bodies, vec![]);

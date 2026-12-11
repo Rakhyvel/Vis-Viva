@@ -9,10 +9,10 @@ use crate::{
     generation::{lexicon::Lexicon, solar_system_gen},
     sim::{
         bodies::{Body, Category, TileMap, TileSets},
-        docking::{Docking, PortHost},
+        docking::{next_free_port, Docking, PortHost},
         geomes,
         hierarchy::{Named, ParentBody},
-        industry::Factory,
+        industry::{deliver_craft, Factory},
         life_support::Station,
         parts::{id_hash, PartInventory, PartRegistry},
         propulsion::spawn_craft,
@@ -235,12 +235,27 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
             joules_per_kg_water: 2.52e7,
         },
     ));
+
+    // Spawn the starter pico
+    let pico_def = parts
+        .get(id_hash("pico"))
+        .expect("the pico is a shipped part");
+    let port = next_free_port(&world, station).expect("the station has a port left for the pico");
+    let pico = deliver_craft(&mut world, station, pico_def, port, EphemerisTime::epoch());
+    for (_, (docking, store)) in world.query_mut::<(&Docking, &mut ResourceStore)>() {
+        if docking.host == pico {
+            // fill'er up
+            store.amount = store.capacity
+        }
+    }
+
     crafts.push(station);
+    crafts.push(pico);
 
     NewGame {
         world,
         bodies,
-        crafts: vec![station],
+        crafts,
         station,
     }
 }

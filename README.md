@@ -147,7 +147,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] generic ahh `ModuleSpec::Sensor { kind, power_watts, fov_deg, cadence_s }` and a `Sensor { enabled }` component
     - [x] module card with power draw, range, resolution, "Observe" switch
     - [x] observing draws power in `station_demand_watts`, like the miner
-    - [ ] IR spectrometer module on the Pico
+    - [x] IR spectrometer module on the Pico
     - [ ] start off with a full Pico docked
     - [ ] sensor view on the card: an NxN grid of rays over the FOV, each pixel space, a tile, or outside the FOV
       - the sampler reuses the same rays, counting hits per tile for W
@@ -157,6 +157,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
       - each sim step, walk the trajectory flown since the last step at the sensor's cadence, in game time
       - for each sample, footprint weights W over the tiles inside the FOV, one observation per tile
       - up is perpendicular to the craft's (or root craft's when docked) orbital plane, whichever dir matches the camera's up vector
+      - tune the fov_deg and cadence_s against real flybys
     - [ ] IR spectrometer h_s(g) and Sigma_gs
     - [ ] observation z = h_s(g) + v_tile + e
       - h_s(g): what a textbook geome `g` looks like to the sensor `s`, read from the layers `s` can see
