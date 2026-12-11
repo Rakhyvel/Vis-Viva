@@ -99,7 +99,10 @@ pub enum ModuleSpec {
         fov_deg: f64,
         cadence_s: f64,
     },
-    // TODO: SolarPanel, Factory, Electrolyzer
+    SolarPanel {
+        rated_w: f32,
+    },
+    // TODO: Factory, Electrolyzer
 }
 
 impl PartRegistry {
@@ -269,5 +272,22 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn a_solar_panel_module_reads_from_toml() {
+        let spec: ModuleSpec = toml::from_str(
+            r#"
+            kind = "solar_panel"
+            rated_w = 100.0
+            "#,
+        )
+        .unwrap();
+        assert!(matches!(spec, ModuleSpec::SolarPanel { rated_w } if rated_w == 100.0));
+    }
+
+    #[test]
+    fn the_shipped_parts_load() {
+        PartRegistry::load_from_dir("res/parts");
     }
 }

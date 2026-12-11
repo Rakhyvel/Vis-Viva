@@ -12,6 +12,7 @@ use crate::{
         hierarchy::{Landed, ParentBody},
         industry::Factory,
         life_support::{Station, O2_PER_CREW_DAY, WATER_PER_CREW_DAY},
+        sensor::Sensor,
         transfer::transfer_flow,
         world_position::WorldPosition,
     },
@@ -399,6 +400,11 @@ pub fn station_demand_watts(world: &World, station: Entity) -> f32 {
             w += miner.power_watts;
         }
     }
+    for (_, (docking, sensor)) in world.query::<(&Docking, &Sensor)>().iter() {
+        if docking.host == station && sensor.enabled {
+            w += sensor.power_watts;
+        }
+    }
 
     w
 }
@@ -462,7 +468,10 @@ pub(crate) mod test_world {
     use nalgebra_glm::vec3;
 
     use super::*;
-    use crate::sim::industry::FactoryJob;
+    use crate::sim::{
+        industry::FactoryJob,
+        sensor::{Instrument, Sensor},
+    };
 
     /// A host 1 AU from the sun, so its panels make exactly their rated power
     pub fn host() -> (World, Entity) {
@@ -528,10 +537,26 @@ pub(crate) mod test_world {
             },
         ))
     }
+
+    /// A sensor that is on and uses `watts`
+    pub fn sensor(world: &mut World, host: Entity, watts: f32) -> Entity {
+        world.spawn((
+            docked(host),
+            Sensor {
+                instrument: Instrument::IrSpectrometer,
+                enabled: true,
+                power_watts: watts,
+                fov_deg: 10.0,
+                cadence_s: 60.0,
+            },
+        ))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::sim::sensor::Sensor;
+
     use super::{test_world::*, *};
 
     #[test]
@@ -614,5 +639,21 @@ mod tests {
         assert!((o2_kg - 0.4 * 10.0 * 0.8881).abs() < 1e-3, "{o2_kg} kg O2");
         // from here on it's starved
         assert_eq!(power_factor(&world, host), 0.25);
+    }
+
+    #[test]
+    fn an_observing_sensor_drains_the_battery() {
+        let (mut world, host) = host();
+        sensor(&mut world, host, 15.0);
+        store(&mut world, host, Resource::Energy, 1000.0);
+        assert_eq!(station_net_watts(&world, host), -15.0);
+    }
+
+    #[test]
+    fn a_sensor_that_is_off_uses_no_power() {
+        let (mut world, host) = host();
+        let s = sensor(&mut world, host, 15.0);
+        world.get::<&mut Sensor>(s).unwrap().enabled = false;
+        assert_eq!(station_demand_watts(&world, host), 0.0);
     }
 }

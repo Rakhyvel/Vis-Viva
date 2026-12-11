@@ -10,7 +10,7 @@ use crate::{
         propulsion::spawn_craft,
         resources::{
             add_resource, commit_station, power_factor, station_resource_totals, take_resource,
-            Miner, Resource, ResourceStore,
+            Miner, Resource, ResourceStore, SolarPanel,
         },
         sensor::Sensor,
         SimEffect,
@@ -370,6 +370,7 @@ fn deliver_craft(
                     cadence_s,
                 },
             )),
+            ModuleSpec::SolarPanel { rated_w } => world.spawn((docking, SolarPanel { rated_w })),
         };
     }
 

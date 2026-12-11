@@ -120,6 +120,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [ ] Scroll bars
     - [ ] show `unmeasured` in italic instead of `-` for bodies
     - [ ] text size based sizes, rather than raw pixels
+  - [ ] Make esc close the current modal, if any, rather than close the whole damn game!
 - [ ] Science
   - Rules:
     - Sensors reduce ambiguity. They differ in what they can see, not how well they can see.
@@ -145,13 +146,14 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] Sensors
     - [x] generic ahh `ModuleSpec::Sensor { kind, power_watts, fov_deg, cadence_s }` and a `Sensor { enabled }` component
     - [x] module card with power draw, range, resolution, "Observe" switch
-    - [ ] observing draws power in `station_demand_watts`, like the miner
+    - [x] observing draws power in `station_demand_watts`, like the miner
     - [ ] IR spectrometer module on the Pico
     - [ ] start off with a full Pico docked
-    - [ ] sensor view on the card: an N×N grid of rays over the FOV, each pixel space, a tile (shaded per tile), or outside the FOV
+    - [ ] sensor view on the card: an NxN grid of rays over the FOV, each pixel space, a tile, or outside the FOV
       - the sampler reuses the same rays, counting hits per tile for W
       - replaces the range and resolution numbers
     - [ ] sampling
+      - Use good model-view discipline and make the sensor view in the card just a representation of the sampling logic
       - each sim step, walk the trajectory flown since the last step at the sensor's cadence, in game time
       - for each sample, footprint weights W over the tiles inside the FOV, one observation per tile
       - up is perpendicular to the craft's (or root craft's when docked) orbital plane, whichever dir matches the camera's up vector
@@ -161,6 +163,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
       - v_tile ~ N(0, Sigma_gs): how this tile differs from a textbook g. Fixed per tile (seeded from the tile index), not redrawn every obs
       - e ~ N(0, R_s): _small_ instrument noise
     - [ ] for each (body, tile, sensor), weighted running mean `z_bar` and total weight `n`, W weights count fractionally
+    - [ ] sensor gets disabled after crossing a SOI
   - [ ] Classifier
     - [ ] posterior per tile, computed on demand from the running means
       - P(g | data) ~ P(g) * prod_s N(z_bar_s; h_s(g), Sigma_gs + R_s / n_s)
