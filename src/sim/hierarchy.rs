@@ -21,8 +21,12 @@ pub struct Named {
     pub name: String,
 }
 
+/// Holds a craft on the surface of its parent body
 pub struct Landed {
+    /// The position of the craft, relative to the parent body center
     pub offset: DVec3,
+    /// The tile index below the craft, in the `TileMap` of the parent body
+    pub tile: u32,
 }
 
 /// Updates planets based on their on-rails orbits around their parent bodies

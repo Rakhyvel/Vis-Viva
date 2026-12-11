@@ -2,7 +2,7 @@ use std::f64::consts::PI;
 
 use apricot::geometry::tri::Tri;
 use hecs::Entity;
-use nalgebra_glm::DVec3;
+use nalgebra_glm::{DVec3, Vec3};
 
 use crate::astro::units::G;
 
@@ -144,6 +144,24 @@ impl TileMap {
         let dir = self.tile_offset(index, 1.0);
         dir.z.atan2(dir.x.hypot(dir.y))
     }
+
+    /// Find the tile index in the direction `dir` from the center of the body, if the body has any tiles
+    pub fn tile_at(&self, dir: DVec3) -> Option<u32> {
+        let dir: Vec3 = dir.cast();
+
+        // get the (scaled) dot product of the tri normal and dir
+        let closeness = |tri: &Tri| tri.normal().dot(&dir) / tri.normal().dot(&tri.v0());
+
+        // the tile at dir will have the largest dot product
+        let (index, _) = self
+            .tris
+            .iter()
+            .map(closeness)
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(&b.1))?;
+
+        Some(index as u32)
+    }
 }
 
 pub struct TileSets {
@@ -222,5 +240,32 @@ mod tests {
             / n as f64
             / 2.0;
         assert!((mean_emitted / 288f64.powi(4) - 1.0).abs() < 1e-3);
+    }
+
+    fn tiles() -> TileMap {
+        TileMap::new(crate::render::icosphere::generate(2).tile_tris)
+    }
+
+    #[test]
+    fn each_tile_center_finds_its_own_tile() {
+        let map = tiles();
+        for i in 0..map.tris.len() as u32 {
+            assert_eq!(map.tile_at(map.tile_offset(i, 1.0)), Some(i));
+        }
+    }
+
+    #[test]
+    fn a_point_near_a_corner_finds_its_own_tile() {
+        // Near a corner, the center of a different tile is sometimes nearer than the center of this tile.
+        let map = tiles();
+        for (i, tri) in map.tris.iter().enumerate() {
+            let near_corner: Vec3 = tri.v0() * 0.9 + tri.v1() * 0.05 + tri.v2() * 0.05;
+            assert_eq!(map.tile_at(near_corner.cast()), Some(i as u32), "tile {i}");
+        }
+    }
+
+    #[test]
+    fn a_body_with_no_tiles_has_no_tile_in_any_direction() {
+        assert_eq!(TileMap::new(vec![]).tile_at(DVec3::z()), None);
     }
 }

@@ -5,7 +5,7 @@ use hecs::{Entity, World};
 use crate::{
     astro::{epoch::EphemerisTime, state::State},
     sim::{
-        bodies::Body,
+        bodies::{Body, TileMap},
         docking::{allocate_ports, Docking, PortHost},
         hierarchy::{set_orbit, Landed, ParentBody},
         mission::{BurnPurpose, Command},
@@ -163,17 +163,23 @@ pub fn apply(world: &mut World, now: EphemerisTime, event: Event, effects: &mut 
             effects.push(SimEffect::Focus { entity: craft });
         }
         Event::Land { craft } => {
-            let offset = {
+            let (offset, tile) = {
                 let craft_state = world.get::<&State>(craft).unwrap();
                 let parent_id = world.get::<&ParentBody>(craft).unwrap().id;
                 let parent_body_mu = world.get::<&Body>(parent_id).unwrap().mu;
-                craft_state
+                let offset = craft_state
                     .propagate(now, parent_body_mu)
                     .expect("orbit should propagate")
-                    .r
+                    .r;
+                let tile = world
+                    .get::<&TileMap>(parent_id)
+                    .expect("you have a tile map it came free with your frickin Body component")
+                    .tile_at(offset)
+                    .expect("crafts only land on solid bodies which have tiles");
+                (offset, tile)
             };
             commit_station(world, craft, now);
-            world.insert(craft, (Landed { offset },)).unwrap();
+            world.insert(craft, (Landed { offset, tile },)).unwrap();
             effects.push(SimEffect::OrbitCleared { craft });
             effects.push(SimEffect::Focus { entity: craft });
         }

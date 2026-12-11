@@ -17,7 +17,7 @@ use crate::{
     },
     sim::{
         bodies::{Body, SurfaceTile, TileMap},
-        hierarchy::{Named, ParentBody},
+        hierarchy::{Landed, Named, ParentBody},
         propulsion::Craft,
         world_position::WorldPosition,
     },
@@ -30,7 +30,7 @@ pub struct Picker {
     hovered: Option<Entity>,
     /// Tile under the mouse on the focused body
     hovered_tile: Option<(Entity, usize, LinePath)>,
-    /// Tile under the selected building, or the last bare tile clicked
+    /// Tile below the selected building or landed craft, or the last empty tile clicked
     selected_tile: Option<(Entity, usize, LinePath)>,
     /// Last bare tile clicked. Stays lit while its body is selected
     clicked_tile_key: Option<(Entity, usize)>,
@@ -244,6 +244,11 @@ impl Picker {
             world.get::<&ParentBody>(sel),
         ) {
             return Some((parent.id, tile.index as usize));
+        }
+
+        if let (Ok(landed), Ok(parent)) = (world.get::<&Landed>(sel), world.get::<&ParentBody>(sel))
+        {
+            return Some((parent.id, landed.tile as usize));
         }
 
         self.clicked_tile_key.filter(|(body, _)| *body == sel)
