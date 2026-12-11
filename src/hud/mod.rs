@@ -18,6 +18,7 @@ pub mod game_over;
 pub mod maneuver;
 pub mod panel;
 pub mod porkchop_picker;
+pub mod sensor_view;
 pub mod timeline;
 pub mod transfer;
 

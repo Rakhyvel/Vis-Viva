@@ -17,6 +17,7 @@ use crate::{
     astro::{epoch::EphemerisTime, units::KM_PER_EARTH_RADIUS},
     hud::{
         panel::{CommandMessages, PanelCtx},
+        sensor_view::SensorView,
         set_if_changed, stat_row, Binding, Section,
     },
     sim::{
@@ -29,7 +30,7 @@ use crate::{
             resource_store_amount, station_r_au, station_resource_amount_flow, Electrolyzer, Miner,
             Resource, ResourceStore, SolarPanel,
         },
-        sensor::Sensor,
+        sensor::{sensor_pixels, Sensor},
         world_position::WorldPosition,
     },
 };
@@ -431,11 +432,12 @@ fn miner_section(ctx: &PanelCtx, module: Entity) -> Section {
 }
 
 fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
+    const VIEW_PIXELS: usize = 16;
+
     let instrument = ctx.world.get::<&Sensor>(module).unwrap().instrument;
     let power = Rc::new(RefCell::new(String::new()));
     let enabled = Rc::new(Cell::new(false));
-    let range = Rc::new(RefCell::new(String::new()));
-    let resolution = Rc::new(RefCell::new(String::new()));
+    let pixels = Rc::new(RefCell::new(vec![]));
 
     let mut out = Section::default();
     out.push(switch_row(
@@ -447,17 +449,10 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
         },
         ctx,
     ));
-    out.push(stat_row("Range", range.clone(), STYLE.text, WIDTH, ctx.app));
-    out.push(stat_row(
-        "Resolution",
-        resolution.clone(),
-        STYLE.text,
-        WIDTH,
-        ctx.app,
-    ));
+    out.push(SensorView::new(pixels.clone(), VIEW_PIXELS, 128.0));
 
     out.bindings
-        .push(Binding::new(move |world: &World, _now: EphemerisTime| {
+        .push(Binding::new(move |world: &World, now: EphemerisTime| {
             let Ok(sensor) = world.get::<&Sensor>(module) else {
                 return;
             };
@@ -469,31 +464,8 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
             } * Resource::Energy.presentation_scalars().1;
             set_if_changed(&power, format!("{kw:.2} kW"));
 
-            let craft = world
-                .get::<&Docking>(module)
-                .expect("modules are docked to a craft")
-                .host;
-            let parent = world
-                .get::<&ParentBody>(craft)
-                .expect("crafts have a parent body")
-                .id;
-            let craft_pos = world
-                .get::<&WorldPosition>(craft)
-                .expect("crafts have a world position")
-                .pos;
-            let body_pos = world
-                .get::<&WorldPosition>(parent)
-                .expect("bodies have a world position")
-                .pos;
-            let radius = world
-                .get::<&Body>(parent)
-                .expect("parents are bodies")
-                .body_radius;
-
-            let distance = (craft_pos - body_pos).norm();
-            let km = |er: f64| format!("{:.0} km", er * KM_PER_EARTH_RADIUS);
-            set_if_changed(&range, km(distance - radius));
-            set_if_changed(&resolution, km(sensor.footprint_width(distance, radius)));
+            *pixels.borrow_mut() =
+                sensor_pixels(world, module, now, VIEW_PIXELS).unwrap_or_default();
         }));
 
     out

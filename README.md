@@ -148,8 +148,8 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] module card with power draw, range, resolution, "Observe" switch
     - [x] observing draws power in `station_demand_watts`, like the miner
     - [x] IR spectrometer module on the Pico
-    - [ ] start off with a full Pico docked
-    - [ ] sensor view on the card: an NxN grid of rays over the FOV, each pixel space, a tile, or outside the FOV
+    - [x] start off with a full Pico docked
+    - [x] sensor view on the card: an NxN grid of rays over the FOV, each pixel space, a tile, or outside the FOV
       - the sampler reuses the same rays, counting hits per tile for W
       - replaces the range and resolution numbers
     - [ ] sampling
