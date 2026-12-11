@@ -17,6 +17,7 @@ use crate::{
         parts::{id_hash, PartInventory, PartRegistry},
         propulsion::spawn_craft,
         resources::{Electrolyzer, Resource, ResourceStore, SolarPanel},
+        sensor::Observations,
         world_position::WorldPosition,
     },
 };
@@ -288,6 +289,7 @@ fn spawn_body(
         },
         tile_map,
         true_geomes,
+        Observations::default(),
     ));
     if let Some(parent) = parent {
         world.insert_one(entity, parent).unwrap()

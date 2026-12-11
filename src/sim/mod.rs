@@ -106,7 +106,11 @@ impl Sim {
 
     pub fn step(&mut self, real_dt: f64) {
         if !self.clock.paused() {
-            if let Some(stop) = self.clock.advance(real_dt) {
+            let before = self.clock.now();
+            let stop = self.clock.advance(real_dt);
+            sensor::take_samples(&self.world, before, self.clock.now());
+
+            if let Some(stop) = stop {
                 self.effects.push(SimEffect::Stopped { at: stop });
 
                 for (host, _) in self.world.query::<&PortHost>().iter() {

@@ -1,6 +1,6 @@
 use std::f64::consts::PI;
 
-use apricot::geometry::tri::Tri;
+use apricot::geometry::{ray::Ray, tri::Tri};
 use hecs::Entity;
 use nalgebra_glm::{DVec3, Vec3};
 
@@ -162,6 +162,14 @@ impl TileMap {
 
         Some(index as u32)
     }
+
+    /// True if the direction `dir` from the center of the body goes through the tile `index`
+    pub fn contains(&self, index: u32, dir: DVec3) -> bool {
+        let ray = Ray::new(Vec3::zeros(), dir.cast());
+        self.tris[index as usize]
+            .raycast(&ray, 0.0..f32::INFINITY)
+            .is_some()
+    }
 }
 
 pub struct TileSets {
@@ -267,5 +275,15 @@ mod tests {
     #[test]
     fn a_body_with_no_tiles_has_no_tile_in_any_direction() {
         assert_eq!(TileMap::new(vec![]).tile_at(DVec3::z()), None);
+    }
+
+    #[test]
+    fn a_tile_contains_its_own_center_but_not_the_far_side() {
+        let map = TileMap::new(crate::render::icosphere::generate(2).tile_tris);
+        for i in 0..map.tris.len() as u32 {
+            let center = map.tile_offset(i, 1.0);
+            assert!(map.contains(i, center));
+            assert!(!map.contains(i, -center));
+        }
     }
 }

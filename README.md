@@ -152,7 +152,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] sensor view on the card: an NxN grid of rays over the FOV, each pixel space, a tile, or outside the FOV
       - the sampler reuses the same rays, counting hits per tile for W
       - replaces the range and resolution numbers
-    - [ ] sampling
+    - [x] sampling
       - Use good model-view discipline and make the sensor view in the card just a representation of the sampling logic
       - each sim step, walk the trajectory flown since the last step at the sensor's cadence, in game time
       - for each sample, footprint weights W over the tiles inside the FOV, one observation per tile

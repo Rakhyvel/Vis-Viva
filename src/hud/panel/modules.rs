@@ -30,7 +30,7 @@ use crate::{
             resource_store_amount, station_r_au, station_resource_amount_flow, Electrolyzer, Miner,
             Resource, ResourceStore, SolarPanel,
         },
-        sensor::{sensor_pixels, Sensor},
+        sensor::{sensor_pixels, tiles_seen, Sensor},
         world_position::WorldPosition,
     },
 };
@@ -438,6 +438,7 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
     let power = Rc::new(RefCell::new(String::new()));
     let enabled = Rc::new(Cell::new(false));
     let pixels = Rc::new(RefCell::new(vec![]));
+    let coverage = Rc::new(RefCell::new(String::new()));
 
     let mut out = Section::default();
     out.push(switch_row(
@@ -450,6 +451,13 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
         ctx,
     ));
     out.push(SensorView::new(pixels.clone(), VIEW_PIXELS, 128.0));
+    out.push(stat_row(
+        "Tiles seen",
+        coverage.clone(),
+        STYLE.text,
+        WIDTH,
+        ctx.app,
+    ));
 
     out.bindings
         .push(Binding::new(move |world: &World, now: EphemerisTime| {
@@ -464,8 +472,18 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
             } * Resource::Energy.presentation_scalars().1;
             set_if_changed(&power, format!("{kw:.2} kW"));
 
-            *pixels.borrow_mut() =
-                sensor_pixels(world, module, now, VIEW_PIXELS).unwrap_or_default();
+            let view = sensor_pixels(world, module, now, VIEW_PIXELS);
+            let seen = view
+                .as_ref()
+                .map(|(body, _)| tiles_seen(world, *body, sensor.instrument));
+            set_if_changed(
+                &coverage,
+                match seen {
+                    Some((seen, total)) if total > 0 => format!("{seen} / {total}"),
+                    _ => "-".into(),
+                },
+            );
+            *pixels.borrow_mut() = view.map(|(_, pixels)| pixels).unwrap_or_default();
         }));
 
     out
