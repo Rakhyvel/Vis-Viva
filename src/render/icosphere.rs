@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::f32::consts::PI;
 
 use apricot::geometry::tri::Tri;
 use apricot::mesh::{MeshData, Vertex};
@@ -38,7 +37,7 @@ pub fn generate(subdivisions: u32) -> IcosphereMesh {
         let base = (i * 3) as u32;
         indices.extend_from_slice(&[base, base + 1, base + 2]);
 
-        let (u, v) = sphere_uv(norm);
+        let (u, v) = ((i as f32 + 0.5) / n as f32, 0.5);
 
         for vert in [a, b, c] {
             vertices.push(Vertex {
@@ -148,13 +147,16 @@ fn get_midpoint(
     idx
 }
 
-fn sphere_uv(v: [f32; 3]) -> (f32, f32) {
-    let x = v[0];
-    let y = v[1];
-    let z = v[2];
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let u = y.atan2(x) / (2.0 * PI) + 0.5;
-    let v = 1.0 - (z.asin() / PI + 0.5);
-
-    (u, v)
+    #[test]
+    fn each_tile_samples_its_own_pixel() {
+        let ico = generate(1);
+        let n = ico.tile_tris.len();
+        for (i, corner) in ico.mesh_data.vertices.iter().enumerate() {
+            assert_eq!((corner.uv.x * n as f32) as usize, i / 3, "corner {i}");
+        }
+    }
 }

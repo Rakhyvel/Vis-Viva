@@ -139,7 +139,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
       - crust from crustal_metals, differentiation
       - mantle from volatiles, tidal heating, core mass fraction
       - low freq value noise for variation
-    - [ ] show the true geomes in the tile panel (for now, maybe toggle with f3)
+    - [x] color tiles by their geome for now
     - [ ] `Landed` remembers its tile index
     - [ ] `miner_kg_per_s` takes its rate from that tile's geome instead of the hardcoded 0.4
   - [ ] Sensors
@@ -316,6 +316,8 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] gotta be able to breed (or clone?) crew
   - [ ] win if you beam a message back to earth, huge amount of power, megaproject
 - [ ] Misc polish
+  - [ ] spherical planets with textures and normal maps from geomes, keep tiles as projected icosphere
+  - [ ] use the HYG star database csv instead of generating random stars
   - [ ] sounds whenever stuff commits or changes
     - [ ] little SSTV header chirp whenever you take a measurement with a probe
     - [ ] drill whir for part fabrication done

@@ -17,6 +17,7 @@ use crate::{
     render::{camera::CameraRig, starbox::Starbox},
     sim::{
         bodies::{Body, Category, SurfaceTile, TileClass},
+        geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
         world_position::WorldPosition,
     },
 };
@@ -28,7 +29,8 @@ pub struct SceneRenderer {
     starbox: Starbox,
 }
 
-/// Marks an entity as having a model in the scene's ModelSet. Lets us exclude orbit entities, which don't have a model
+/// Marks an entity that has a model in the `ModelSet`
+/// Orbit entities don't have a model
 pub struct SceneObject {
     /// Scale of the model
     pub scale: f32,
@@ -107,7 +109,7 @@ fn draw_dots(world: &World, rig: &CameraRig, app: &App) {
     }
 }
 
-/// Determines if there is anything in the `world` that occludes `entity` at `target` when looking from `eye`
+/// Whether any body other than `entity` is between `eye` and `target`
 pub fn is_occluded(world: &World, eye: DVec3, entity: Entity, target: DVec3) -> bool {
     let to_target = target - eye;
     let dist = to_target.norm();
@@ -146,7 +148,14 @@ pub fn attach_body_model(
         Some(TileClass::Large) => "ico-320",
     };
     let mesh_id = renderer.get_mesh_id_from_name(mesh_name).unwrap();
-    let texture_id = body_texture(&body, renderer);
+    let texture_id = if body.tile_class().is_some() {
+        let geomes = world
+            .get::<&TrueGeomes>(entity)
+            .expect("every body with tiles gets geomes");
+        geome_texture(&geomes, renderer)
+    } else {
+        body_texture(&body, renderer)
+    };
     let r = body.body_radius;
     attach_model(
         world, renderer, models, entity, mesh_id, texture_id, r as f32,
@@ -164,7 +173,7 @@ pub fn attach_craft_model(
     attach_model(world, renderer, models, craft, mesh_id, texture_id, 0.01);
 }
 
-/// Insert a ModelComponent and a BVH node for `entity`.
+/// Add a model for `entity` to `models` and to the BVH, and give it a `SceneObject` with the same scale
 fn attach_model(
     world: &mut World,
     renderer: &RenderContext,
@@ -182,25 +191,70 @@ fn attach_model(
 }
 
 fn body_texture(body: &Body, renderer: &RenderContext) -> TextureId {
-    if body.category == Category::Star {
-        return renderer.get_texture_id_from_name("sun").unwrap();
-    }
-
-    if body.gaseous() {
-        if !body.is_giant() {
-            renderer.get_texture_id_from_name("venus").unwrap()
-        } else if body.temperature > 120.0 {
-            renderer.get_texture_id_from_name("jupiter").unwrap()
-        } else {
-            renderer.get_texture_id_from_name("uranus").unwrap()
-        }
+    let name = if body.category == Category::Star {
+        "sun"
+    } else if !body.is_giant() {
+        "venus"
+    } else if body.temperature > 120.0 {
+        "jupiter"
     } else {
-        if body.habitable() {
-            renderer.get_texture_id_from_name("earth").unwrap()
-        } else if body.temperature < 200.0 {
-            renderer.get_texture_id_from_name("europa").unwrap()
-        } else {
-            renderer.get_texture_id_from_name("moon").unwrap()
-        }
+        "uranus"
+    };
+    renderer.get_texture_id_from_name(name).unwrap()
+}
+
+fn geome_texture(geomes: &TrueGeomes, renderer: &RenderContext) -> TextureId {
+    let pixels: Vec<u8> = geomes
+        .0
+        .iter()
+        .flat_map(|stack| {
+            let [r, g, b] = geome_color(*stack);
+            [r, g, b, 255]
+        })
+        .collect();
+    renderer.create_texture_rgba(geomes.0.len() as u32, 1, &pixels)
+}
+
+/// Roughly what a tile looks like from orbit
+fn geome_color(stack: GeomeStack) -> [u8; 3] {
+    const SPACE_WEATHERED: [u8; 3] = [110, 100, 90];
+    let crust = match stack.crust {
+        CrustGeome::Ice => [175, 205, 230],
+        CrustGeome::Mafic => [55, 60, 75],
+        CrustGeome::Anorthositic => [205, 205, 200],
+        CrustGeome::Basaltic => [60, 60, 65],
+        CrustGeome::Silicate => [205, 165, 135],
+    };
+
+    match stack.surface {
+        None => crust,
+        // Ground up crust, darkened and reddened by the solar wind
+        Some(SurfaceGeome::Regolith) => mix(crust, SPACE_WEATHERED, 0.5),
+        // Freshly dug crust the solar wind hasn't darkened yet
+        Some(SurfaceGeome::ImpactEjecta) => mix(crust, [255, 255, 255], 0.6),
+        Some(SurfaceGeome::WaterIce) => [235, 245, 255],
+    }
+}
+
+fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::geomes::MantleGeome;
+
+    #[test]
+    fn regolith_keeps_the_maria_darker_than_the_highlands() {
+        let regolith_over = |crust| GeomeStack {
+            surface: Some(SurfaceGeome::Regolith),
+            crust,
+            mantle: MantleGeome::Iron,
+        };
+        let brightness = |[r, g, b]: [u8; 3]| r as u32 + g as u32 + b as u32;
+        let maria = geome_color(regolith_over(CrustGeome::Mafic));
+        let highlands = geome_color(regolith_over(CrustGeome::Anorthositic));
+        assert!(brightness(maria) < brightness(highlands));
     }
 }

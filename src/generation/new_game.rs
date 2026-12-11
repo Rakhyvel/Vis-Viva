@@ -74,6 +74,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
             Named { name },
             Some(ParentBody { id: sun }),
             &tile_sets,
+            &mut rng,
         );
 
         bodies.push(planet_entity);
@@ -90,6 +91,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
                 Named { name },
                 Some(ParentBody { id: planet_entity }),
                 &tile_sets,
+                &mut rng,
             );
             bodies.push(moon_entity);
         }

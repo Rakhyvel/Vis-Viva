@@ -177,6 +177,7 @@ mod tests {
             core_mass_fraction: 0.3,
             volatiles: 0.0,
             crustal_metals: 0.2,
+            tidal_heating: 0.0,
             magnetic_field: false,
             density: 5.5,
             mu: 0.0,

@@ -28,10 +28,8 @@ pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
     // Setup the texture manager
     renderer.add_texture_from_png("res/sun.png", Some("sun"))?;
     renderer.add_texture_from_png("res/venus.png", Some("venus"))?;
-    renderer.add_texture_from_png("res/earth.png", Some("earth"))?;
-    renderer.add_texture_from_png("res/moon.png", Some("moon"))?;
     renderer.add_texture_from_png("res/jupiter.png", Some("jupiter"))?;
-    renderer.add_texture_from_png("res/europa.png", Some("europa"))?;
+    renderer.add_texture_from_png("res/europa.png", Some("europa"))?; // TODO: Don't draw craft with this man cmon
     renderer.add_texture_from_png("res/uranus.png", Some("uranus"))?;
     renderer.add_texture_from_png("res/reticle.png", Some("reticle"))?;
 
