@@ -31,6 +31,7 @@ pub mod mission;
 pub mod parts;
 pub mod propulsion;
 pub mod resources;
+pub mod sensor;
 pub mod transfer;
 pub mod world_position;
 

@@ -4,8 +4,8 @@ name = 'Pico'
 desc = 'A tiny disposable probe. Carries sensors and not much else. Use it to scout bodies for resources.'
 dry_mass_kg = 12.0
 energy_kwh = 1800.0
-inputs = {metal = 2}
-ports = 3
+inputs = { metal = 2 }
+ports = 4
 ports_required = 1
 isp = 450.0
 
@@ -20,6 +20,13 @@ kind = "store"
 resource = "oxygen"
 capacity = 6.8
 
+[[parts.modules]]
+kind = "sensor"
+instrument = "ir_spectrometer"
+power_watts = 15.0
+fov_deg = 10.0
+cadence_s = 60.0
+
 
 [[parts]]
 id = 'dray'
@@ -27,7 +34,7 @@ name = 'Dray'
 desc = 'Can land on bodies, mine resources like water ice and Ilmenite, and bring them back to the station for processing.'
 dry_mass_kg = 500.0
 energy_kwh = 7200.0
-inputs = {metal = 4}
+inputs = { metal = 4 }
 ports = 6
 ports_required = 1
 isp = 450.0

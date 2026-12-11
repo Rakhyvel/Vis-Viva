@@ -12,6 +12,7 @@ use crate::{
             add_resource, commit_station, power_factor, station_resource_totals, take_resource,
             Miner, Resource, ResourceStore,
         },
+        sensor::Sensor,
         SimEffect,
     },
 };
@@ -352,6 +353,21 @@ fn deliver_craft(
                     enabled: false,
                     kg_per_s,
                     power_watts,
+                },
+            )),
+            ModuleSpec::Sensor {
+                instrument,
+                power_watts,
+                fov_deg,
+                cadence_s,
+            } => world.spawn((
+                docking,
+                Sensor {
+                    instrument,
+                    enabled: false,
+                    power_watts,
+                    fov_deg,
+                    cadence_s,
                 },
             )),
         };

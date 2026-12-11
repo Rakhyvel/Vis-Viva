@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     astro::units::JOULES_PER_KWH,
-    sim::{propulsion::Craft, resources::Resource},
+    sim::{propulsion::Craft, resources::Resource, sensor::Instrument},
 };
 
 /// A file full of parts definitions
@@ -93,6 +93,12 @@ pub enum ModuleSpec {
         power_watts: f32,
         kg_per_s: f32,
     },
+    Sensor {
+        instrument: Instrument,
+        power_watts: f32,
+        fov_deg: f64,
+        cadence_s: f64,
+    },
     // TODO: SolarPanel, Factory, Electrolyzer
 }
 
@@ -149,7 +155,11 @@ impl PartRegistry {
                 raw.energy_kwh
             );
 
-            assert!(raw.modules.len() <= raw.ports as usize);
+            assert!(
+                raw.ports_required == 0 || raw.modules.len() < raw.ports as usize,
+                "craft {} needs a free port to dock with after its modules",
+                raw.id
+            );
 
             let def = PartDef {
                 dry_mass_kg: raw.dry_mass_kg,
@@ -235,3 +245,29 @@ impl PartInventory {
 }
 
 // TODO: spawn_modules(world, host, &[ModuleSpec], now)
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sensor_module_reads_from_toml() {
+        let spec: ModuleSpec = toml::from_str(
+            r#"
+            kind = "sensor"
+            instrument = "ir_spectrometer"
+            power_watts = 15.0
+            fov_deg = 10.0
+            cadence_s = 60.0
+            "#,
+        )
+        .unwrap();
+        assert!(matches!(
+            spec,
+            ModuleSpec::Sensor {
+                instrument: Instrument::IrSpectrometer,
+                ..
+            }
+        ));
+    }
+}

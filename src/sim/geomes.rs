@@ -2,7 +2,6 @@ use std::f64::consts::TAU;
 
 use nalgebra_glm::{vec3, DVec3};
 use rand::Rng;
-use sdl2::keyboard::Scancode::P;
 
 use crate::sim::bodies::{Body, TileMap};
 

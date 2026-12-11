@@ -140,10 +140,9 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
       - mantle from volatiles, tidal heating, core mass fraction
       - low freq value noise for variation
     - [x] color tiles by their geome for now
-    - [ ] `Landed` remembers its tile index
-    - [ ] `miner_kg_per_s` takes its rate from that tile's geome instead of the hardcoded 0.4
+    - [x] `Landed` remembers its tile index
   - [ ] Sensors
-    - [ ] generic ahh `ModuleSpec::Sensor { kind, power_watts, fov_deg, cadence_s }` and a `Sensor { enabled }` component
+    - [x] generic ahh `ModuleSpec::Sensor { kind, power_watts, fov_deg, cadence_s }` and a `Sensor { enabled }` component
     - [ ] module card with power draw, range, resolution, "Observe" switch
     - [ ] observing draws power in `station_demand_watts`, like the miner
     - [ ] IR spectrometer module on the Pico
@@ -200,16 +199,21 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [ ] abundance is the total tonnage at the site, rolled per tile around its geome's yield table at worldgen
     - [ ] availability is the energy per kg, from layer depth
     - [ ] miner output scales with abundance, its power cost with availability
+  - [ ] fabricator processes
+    - [ ] `processes.toml` with inputs, outputs, and energy. Parts keep only mass, desc, and modules
+    - [ ] `FactoryJob` runs a process instead of a part
   - [ ] Mined items
-    - [ ] miners mine resource items into an inventory (ice for water, etc), processed into fluid resources
+    - [ ] cargo hold inventory on Dray, remove its water tank from craft.toml
+    - [ ] miners add items to the hold at a rate from the loot table of their tile
+    - [ ] "Melt Ice" process, 160 kWh per ton of ice
     - [ ] inventory transfer modal
-    - [ ] when on surface, able to mine ice and ilmenite, into cargo hold and water tank
   - [ ] Metallic ores that give different ratios of metal. Each one is a row in the geome yield tables
     - [ ] Ilmenite: Fe + Ti
     - [ ] Magnetite/Hematite: Fe
     - [ ] Olivine: Mg + Fe + Si
     - [ ] Anorthite: Al + Si + Ca
     - [ ] Quartz: Si
+    - [ ] give the items cool icons, rendered and baked from meshes and stuff! design it in blender?
   - [ ] Landing
     - [ ] map view, I guess? all the tris splatted out, probably with geome overlays and stuff
     - [ ] choose your landing site on a map from the tiles under your orbit
