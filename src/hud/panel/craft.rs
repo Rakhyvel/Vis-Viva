@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use apricot::ui::{Button, ButtonLook, Container, Flow, Justify, Label, Rule, STYLE};
-use hecs::{Entity, World};
+use hecs::Entity;
 use nalgebra_glm::{vec2, Vec2};
 
 use crate::{
@@ -9,22 +9,15 @@ use crate::{
     hud::{
         format, header_label,
         panel::{CommandMessages, PanelCtx},
-        set_if_changed, stat_row, Binding, Section,
+        set_if_changed, Binding, Section,
     },
-    sim::{
-        docking::Docking,
-        hierarchy::Named,
-        mission::ScheduledBurn,
-        propulsion::{craft_dv, Craft},
-    },
+    sim::{docking::Docking, hierarchy::Named, mission::ScheduledBurn, propulsion::Craft},
 };
 
 pub fn craft_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     let mut out = Section::default();
 
     const WIDTH: f32 = 280.0;
-
-    let craft_dv_text = Rc::new(RefCell::new(String::new()));
 
     if let Ok(_) = ctx.world.get::<&Docking>(selected) {
         out.push(
@@ -34,24 +27,6 @@ pub fn craft_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     } else {
         out.merge(mission_section(ctx, selected));
     }
-    out.push(header_label("Engine", ctx.app));
-    out.push(stat_row(
-        "Delta-v",
-        craft_dv_text.clone(),
-        STYLE.text,
-        WIDTH,
-        ctx.app,
-    ));
-
-    out.bindings.push(Binding::new({
-        let craft_dv_text = craft_dv_text.clone();
-        move |world: &World, now: EphemerisTime| {
-            set_if_changed(
-                &craft_dv_text,
-                format!("{:.0} m/s", craft_dv(world, selected, now)),
-            );
-        }
-    }));
 
     out
 }

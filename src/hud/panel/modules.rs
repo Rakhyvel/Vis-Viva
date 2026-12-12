@@ -14,10 +14,7 @@ use hecs::{Entity, World};
 use nalgebra_glm::{vec2, Vec4};
 
 use crate::{
-    astro::{
-        epoch::EphemerisTime,
-        units::{KM_PER_EARTH_RADIUS, SECONDS_PER_DAY},
-    },
+    astro::{epoch::EphemerisTime, units::SECONDS_PER_DAY},
     hud::{
         format, header_label, key_label,
         panel::{CommandMessages, PanelCtx},
@@ -25,17 +22,16 @@ use crate::{
         set_if_changed, stat_row, Binding, Section,
     },
     sim::{
-        bodies::Body,
         docking::{dock_tree, free_ports, Docking, PortHost},
-        hierarchy::{Named, ParentBody},
+        hierarchy::Named,
         industry::{factory_power_factor, Factory},
-        propulsion::Craft,
+        life_support::Station,
+        propulsion::{craft_dv, Craft},
         resources::{
-            power_factor, resource_store_amount, station_r_au, station_resource_amount_flow,
-            Electrolyzer, Miner, Resource, ResourceStore, SolarPanel,
+            power_factor, resource_store_amount, station_net_watts, station_r_au,
+            station_resource_amount_flow, Electrolyzer, Miner, Resource, ResourceStore, SolarPanel,
         },
         sensor::{sensor_pixels, tiles_seen, Sensor},
-        world_position::WorldPosition,
     },
 };
 
@@ -47,6 +43,43 @@ enum DockedView {
 }
 
 const WIDTH: f32 = 280.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    Power,
+    LifeSupport,
+    Propellant,
+    Cargo,
+    Industry,
+    Science,
+    Docking,
+}
+
+impl Group {
+    fn name(self) -> &'static str {
+        match self {
+            Group::Power => "Power",
+            Group::LifeSupport => "Life support",
+            Group::Propellant => "Propellant",
+            Group::Cargo => "Cargo",
+            Group::Industry => "Industry",
+            Group::Science => "Science",
+            Group::Docking => "Docking",
+        }
+    }
+}
+
+/// Get the group of a tank, from what its resource does on its host
+fn store_group(world: &World, host: Entity, resource: Resource) -> Group {
+    let crewed = world.get::<&Station>(host).is_ok();
+    match resource {
+        Resource::Energy => Group::Power,
+        Resource::Water | Resource::Oxygen if crewed => Group::LifeSupport,
+        Resource::Hydrogen | Resource::Oxygen => Group::Propellant,
+        Resource::Water => Group::Cargo,
+    }
+}
+
 fn row(
     left: impl Widget<CommandMessages> + 'static,
     right: impl Widget<CommandMessages> + 'static,
@@ -135,43 +168,39 @@ fn switch_row(
     )
 }
 
-pub fn module_list(ctx: &PanelCtx, station: Entity) -> Section {
+pub fn module_list(ctx: &PanelCtx, host: Entity) -> Section {
+    let total = ctx.world.get::<&PortHost>(host).unwrap().ports;
+    let mut sections: Vec<(Group, Section)> = (0..total)
+        .filter_map(|i| module_section(ctx, host, i))
+        .collect();
+    sections.sort_by_key(|(group, _)| *group);
+    let (docking, others): (Vec<_>, Vec<_>) = sections
+        .into_iter()
+        .partition(|(group, _)| *group == Group::Docking);
+
     let mut out = Section::default();
-
-    let total = ctx.world.get::<&PortHost>(station).unwrap().ports;
-    let used = total - free_ports(&ctx.world, station);
-
-    let number_docked = dock_tree(&ctx.world, station).len();
-
-    if number_docked > 1 {
-        out.push(
-            Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Transfers")
-                .on_click(CommandMessages::OpenTransfer { craft: station }),
-        );
+    let mut shown = None;
+    for (group, section) in others {
+        if shown != Some(group) {
+            out.merge(group_header(ctx, host, group));
+            shown = Some(group)
+        }
+        out.merge(section.into_group());
     }
-
-    out.push(header_label(&format!("Ports {used}/{total}"), ctx.app));
-
-    for i in 0..total {
-        out.merge(module_section(ctx, station, i).into_group());
+    out.merge(docking_header(ctx, host));
+    for (_, section) in docking {
+        out.merge(section.into_group());
     }
-
     out
 }
 
-fn module_section(ctx: &PanelCtx, host: Entity, i: u32) -> Section {
+/// Get the group and rows of the module or craft at port `i` of `host`, or None if the port is free
+fn module_section(ctx: &PanelCtx, host: Entity, i: u32) -> Option<(Group, Section)> {
     let font_small_bold = ctx
         .app
         .renderer
         .get_font_id_from_name("font-small-bold")
         .unwrap();
-    let font_small_italic = ctx
-        .app
-        .renderer
-        .get_font_id_from_name("font-small-italic")
-        .unwrap();
-
-    let mut out = Section::default();
 
     if let Some(module) = ctx
         .world
@@ -180,40 +209,46 @@ fn module_section(ctx: &PanelCtx, host: Entity, i: u32) -> Section {
         .find(|(_, docking)| docking.host == host && docking.host_port == i)
         .map(|(e, _)| e)
     {
-        if ctx.world.get::<&SolarPanel>(module).is_ok() {
-            out.merge(solar_panel_section(ctx, module));
-        } else if ctx.world.get::<&ResourceStore>(module).is_ok() {
-            out.merge(resource_store_section(ctx, module));
+        Some(if ctx.world.get::<&SolarPanel>(module).is_ok() {
+            (Group::Power, solar_panel_section(ctx, module))
+        } else if let Ok(store) = ctx.world.get::<&ResourceStore>(module) {
+            (
+                store_group(ctx.world, host, store.resource),
+                resource_store_section(ctx, module),
+            )
         } else if ctx.world.get::<&Factory>(module).is_ok() {
-            out.merge(fabricator_section(ctx, module));
+            (Group::Industry, fabricator_section(ctx, module))
         } else if ctx.world.get::<&Electrolyzer>(module).is_ok() {
-            out.merge(electrolyzer_section(ctx, module));
+            (Group::Industry, electrolyzer_section(ctx, module))
         } else if ctx.world.get::<&Miner>(module).is_ok() {
-            out.merge(miner_section(ctx, module));
+            (Group::Industry, miner_section(ctx, module))
         } else if ctx.world.get::<&Sensor>(module).is_ok() {
-            out.merge(sensor_section(ctx, module));
+            (Group::Science, sensor_section(ctx, module))
         } else if ctx.world.get::<&Craft>(module).is_ok() {
-            out.merge(docked_craft_section(ctx, host, module, DockedView::Guest));
+            (
+                Group::Docking,
+                docked_craft_section(ctx, host, module, DockedView::Guest),
+            )
         } else {
+            let mut out = Section::default();
             out.push(Label::new(
                 "Unknown module!!!",
                 font_small_bold,
                 &ctx.app.renderer,
             ));
-        }
+            (Group::Docking, out)
+        })
     } else if let Some(docking) = ctx
         .world
         .get::<&Docking>(host)
         .ok()
         .filter(|docking| docking.own_port == i)
     {
-        out.merge(docked_craft_section(
-            ctx,
-            docking.host,
-            host,
-            DockedView::Host,
-        ));
-    } else if let Some((fab, part_id)) =
+        Some((
+            Group::Docking,
+            docked_craft_section(ctx, docking.host, host, DockedView::Host),
+        ))
+    } else {
         ctx.world
             .query::<(&Docking, &Factory)>()
             .iter()
@@ -224,16 +259,104 @@ fn module_section(ctx: &PanelCtx, host: Entity, i: u32) -> Section {
                 let part_id = f.current_job.as_ref().map(|j| j.part_id)?;
                 Some((e, part_id))
             })
-    {
-        out.merge(reserved_port_section(ctx, fab, part_id));
-    } else {
-        out.push(Label::new(
-            "Available",
-            font_small_italic,
-            &ctx.app.renderer,
+            .map(|(fab, part_id)| (Group::Docking, reserved_port_section(ctx, fab, part_id)))
+    }
+}
+
+/// Make the header of a group, with a summary row for the groups that have one
+fn group_header(ctx: &PanelCtx, host: Entity, group: Group) -> Section {
+    let mut out = Section::default();
+    out.push(header_label(group.name(), ctx.app));
+    match group {
+        Group::Power => out.merge(power_balance_row(ctx, host)),
+        Group::LifeSupport => {
+            let crew = ctx
+                .world
+                .get::<&Station>(host)
+                .expect("only stations have life support")
+                .num_crew;
+            out.push(stat_row(
+                "Crew",
+                crew.to_string(),
+                STYLE.text,
+                WIDTH,
+                ctx.app,
+            ));
+        }
+        Group::Propellant if ctx.world.get::<&Station>(host).is_err() => {
+            out.merge(delta_v_row(ctx, host))
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Make the row that shows if the power of a host covers its loads
+fn power_balance_row(ctx: &PanelCtx, host: Entity) -> Section {
+    let net = Rc::new(RefCell::new(String::new()));
+    let color = Rc::new(Cell::new(STYLE.text));
+
+    let mut out = Section::default();
+    out.push(stat_row("Net", net.clone(), color.clone(), WIDTH, ctx.app));
+    out.bindings
+        .push(Binding::new(move |world: &World, _now: EphemerisTime| {
+            set_if_changed(&net, format::power(station_net_watts(world, host)));
+            // Loads run slow only when the battery is empty and the panels give too little
+            color.set(if power_factor(world, host) < 1.0 {
+                STYLE.warning
+            } else {
+                STYLE.text
+            });
+        }));
+    out
+}
+
+/// Make the row that shows the delta-v that the propellant of a craft gives
+fn delta_v_row(ctx: &PanelCtx, craft: Entity) -> Section {
+    let text = Rc::new(RefCell::new(String::new()));
+
+    let mut out = Section::default();
+    out.push(stat_row(
+        "Delta-v",
+        text.clone(),
+        STYLE.text,
+        WIDTH,
+        ctx.app,
+    ));
+    out.bindings
+        .push(Binding::new(move |world: &World, now: EphemerisTime| {
+            set_if_changed(&text, format!("{:.0} m/s", craft_dv(world, craft, now)));
+        }));
+    out
+}
+
+/// Make the header of the docking group, with the ports in use and a link to transfers
+fn docking_header(ctx: &PanelCtx, host: Entity) -> Section {
+    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
+    let total = ctx.world.get::<&PortHost>(host).unwrap().ports;
+    let used = total - free_ports(&ctx.world, host);
+
+    let mut right: Vec<Box<dyn Widget<CommandMessages>>> = vec![];
+    if dock_tree(&ctx.world, host).len() > 1 {
+        right.push(Box::new(
+            Button::fit("Transfers", font, &ctx.app.renderer, vec2(0.0, 0.0))
+                .look(ButtonLook::link(&STYLE))
+                .on_click(CommandMessages::OpenTransfer { craft: host }),
         ));
     }
+    right.push(Box::new(key_label(
+        &format!("{used}/{total} ports"),
+        ctx.app,
+    )));
 
+    let mut out = Section::default();
+    out.push(row(
+        header_label("Docking", ctx.app),
+        Container::new(right)
+            .flow(Flow::Horizontal)
+            .cross_align(Align::Center)
+            .padding(vec2(0.0, 0.0)),
+    ));
     out
 }
 
@@ -266,16 +389,22 @@ fn resource_store_section(ctx: &PanelCtx, module: Entity) -> Section {
     let tank = ctx.world.get::<&ResourceStore>(module).unwrap();
     let status = Rc::new(RefCell::new(String::new()));
     let fill = Rc::new(Cell::new(0.0));
+    let text_color = Rc::new(Cell::new(STYLE.text));
+    let bar_color = Rc::new(Cell::new(STYLE.accent));
 
     let mut out = Section::default();
     out.push(stat_row(
         tank.resource.long_name(),
         status.clone(),
-        STYLE.text,
+        text_color.clone(),
         WIDTH,
         ctx.app,
     ));
-    out.push(ProgressBar::new(vec2(WIDTH, 4.0)).progress(fill.clone()));
+    out.push(
+        ProgressBar::new(vec2(WIDTH, 6.0))
+            .progress(fill.clone())
+            .tint(bar_color.clone()),
+    );
 
     out.bindings
         .push(Binding::new(move |world: &World, now: EphemerisTime| {
@@ -288,6 +417,10 @@ fn resource_store_section(ctx: &PanelCtx, module: Entity) -> Section {
             let until = |secs: f32| EphemerisTime::from_secs(secs as f64).short_duration();
 
             fill.set(amount / t.capacity);
+            let alert = tank_alert(amount, rate);
+            text_color.set(alert.unwrap_or(STYLE.text));
+            bar_color.set(alert.unwrap_or(STYLE.accent));
+
             set_if_changed(
                 &status,
                 if amount == 0.0 {
@@ -615,5 +748,24 @@ mod tests {
     fn an_empty_tank_that_something_needs_is_critical() {
         assert_eq!(tank_alert(0.0, -1.0), Some(STYLE.negative));
         assert_eq!(tank_alert(0.0, 0.0), None);
+    }
+
+    #[test]
+    fn oxygen_is_life_support_on_a_station_and_propellant_on_a_craft() {
+        let mut world = World::new();
+        let station = world.spawn((Station {
+            num_crew: 2,
+            emergencies: vec![],
+        },));
+        let craft = world.spawn(());
+        assert_eq!(
+            store_group(&world, station, Resource::Oxygen),
+            Group::LifeSupport
+        );
+        assert_eq!(
+            store_group(&world, craft, Resource::Oxygen),
+            Group::Propellant
+        );
+        assert_eq!(store_group(&world, craft, Resource::Water), Group::Cargo);
     }
 }
