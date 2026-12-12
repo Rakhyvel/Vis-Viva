@@ -9,6 +9,7 @@ use crate::{
     generation::{lexicon::Lexicon, solar_system_gen},
     sim::{
         bodies::{Body, Category, TileMap, TileSets},
+        classifier::KnownGeomes,
         docking::{next_free_port, Docking, PortHost},
         geomes,
         hierarchy::{Named, ParentBody},
@@ -275,6 +276,7 @@ fn spawn_body(
         .map(|class| tile_sets.for_class(class).clone())
         .unwrap_or_default();
     let tile_map = TileMap::new(tiles);
+    let known_geomes = KnownGeomes::unmapped(tile_map.tris.len());
     let true_geomes = geomes::assign(&body, &tile_map, rng);
 
     let entity = world.spawn((
@@ -289,6 +291,7 @@ fn spawn_body(
         },
         tile_map,
         true_geomes,
+        known_geomes,
         Observations::default(),
     ));
     if let Some(parent) = parent {

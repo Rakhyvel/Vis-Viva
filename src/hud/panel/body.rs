@@ -98,7 +98,7 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
 
     if body.tile_class().is_some() {
         out.push(Rule::horizontal(WIDTH));
-        out.merge(geology_section(ctx));
+        out.merge(geology_section(ctx, selected));
     }
 
     let children: Vec<Entity> = ctx

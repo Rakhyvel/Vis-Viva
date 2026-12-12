@@ -189,10 +189,11 @@ pub fn sensor_pixels(
 }
 
 /// Adds the samples that each sensor that is on takes after `from` and until `to` to the observations of its body
-pub fn take_samples(world: &World, from: EphemerisTime, to: EphemerisTime) {
+pub fn take_samples(world: &World, from: EphemerisTime, to: EphemerisTime) -> Vec<Entity> {
     const SAMPLE_PIXELS: usize = 8;
     let secs = |t: EphemerisTime| (t - EphemerisTime::epoch()).as_secs();
     let mut rng = rand::thread_rng();
+    let mut observed = vec![];
 
     for (module, (sensor, docking)) in world.query::<(&Sensor, &Docking)>().iter() {
         if !sensor.enabled {
@@ -206,9 +207,13 @@ pub fn take_samples(world: &World, from: EphemerisTime, to: EphemerisTime) {
             let t = EphemerisTime::epoch() + EphemerisTime::from_secs(k as f64 * cadence);
             if let Some((body, pixels)) = sensor_pixels(world, module, t, SAMPLE_PIXELS) {
                 observe(world, body, sensor.instrument, &pixels, &mut rng);
+                if !observed.contains(&body) {
+                    observed.push(body);
+                }
             }
         }
     }
+    observed
 }
 
 /// Adds one sample to the observations of `body`, with each tile weighted by its part of the footprint
@@ -573,5 +578,15 @@ mod tests {
         for tile in observations.0[&IR].iter().filter(|tile| tile.weight > 0.0) {
             assert_eq!(tile.mean.len(), 3);
         }
+    }
+
+    #[test]
+    fn taking_samples_gives_the_body_that_the_sensor_observed() {
+        let (world, _, body) = orbiting(0.0);
+        let t0 = EphemerisTime::epoch();
+        assert_eq!(
+            take_samples(&world, t0, t0 + EphemerisTime::from_secs(600.0)),
+            vec![body]
+        );
     }
 }

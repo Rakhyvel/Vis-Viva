@@ -176,8 +176,8 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] tile knowledge per layer: stripes of the top 3 candidates above ~5%, widths from their normalized posterior. Unmapped if no readings, hidden if the posterior is still the prior
   - [ ] Knowledge UI
     - Overlays on the globe. Stripes show what is left, solid shows what is known, no paint shows what is unmapped. No tile inspector, no numbers
-    - [ ] stripe shader on the selected body, one layer at a time, a palette per layer
-    - [ ] Geology section in the body panel: layer tabs, composition legend with bars that sum the paint on the globe
+    - [x] stripe shader on the selected body, one layer at a time, a palette per layer
+    - [x] Geology section in the body panel: layer tabs, composition legend with bars that sum the paint on the globe
     - [ ] click a legend entry to isolate that geome
     - [ ] survey mode: settled, more passes, different sensor, unmapped, with the craft's ground track
     - [ ] spectral view on the sensor card (later)

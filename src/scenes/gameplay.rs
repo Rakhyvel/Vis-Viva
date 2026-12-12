@@ -62,8 +62,7 @@ pub struct Gameplay {
     transfer_ui: TransferUi,
     game_over_ui: GameOverUi,
     emergency_banner: EmergencyBanner,
-
-    geology: GeologyView, // TODO: should the view really be all the way up here?
+    geology: GeologyView,
 
     /// Whether or not all crew are dead
     game_over: bool,
@@ -218,12 +217,11 @@ impl Scene for Gameplay {
         );
 
         self.scene.sync_models(self.sim.world(), self.rig.origin());
-        let body = self.tiled_body();
-        self.geology
-            .sync(self.sim.world(), body, app.seconds as f64);
-        let shown = body.filter(|_| self.geology.shown.get());
-        self.scene
-            .sync_geology(shown, &self.geology.tiles.borrow(), app);
+        let target = self
+            .tiled_body()
+            .filter(|_| self.geology.shown.get())
+            .map(|body| (body, self.geology.layer));
+        self.scene.sync_geology(self.sim.world(), target, app);
 
         let marks = timeline::build_marks(&self.sim);
         self.footer.set_marks(marks);

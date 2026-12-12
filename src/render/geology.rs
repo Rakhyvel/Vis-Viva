@@ -9,11 +9,11 @@ use apricot::{
         RenderContext,
     },
 };
-use hecs::Entity;
+use hecs::{Entity, World};
 
 use crate::sim::{
-    classifier::Knowledge,
-    geomes::{CrustGeome, Geome, MantleGeome, SurfaceGeome},
+    classifier::{Knowledge, KnownGeomes},
+    geomes::{CrustGeome, Geome, Layer, MantleGeome, SurfaceGeome},
 };
 
 /// The most stripes a tile can have
@@ -111,17 +111,25 @@ impl GeologyOverlay {
     }
 
     /// Re-paint the stripes texture
-    pub fn sync(&mut self, body: Option<Entity>, tiles: &[Knowledge], renderer: &RenderContext) {
-        self.body = body.filter(|_| !tiles.is_empty());
-        if self.body.is_none() {
+    pub fn sync(
+        &mut self,
+        world: &World,
+        target: Option<(Entity, Layer)>,
+        renderer: &RenderContext,
+    ) {
+        self.body = target.map(|(body, _)| body);
+        let Some((body, layer)) = target else {
             return;
-        }
-
+        };
+        let known = world
+            .get::<&KnownGeomes>(body)
+            .expect("every body has KnownGeomes");
+        let tiles: Vec<Knowledge> = known.layer(layer).cloned().collect();
         renderer.update_texture_rgba(
             self.texture,
             tiles.len() as u32,
             MAX_STRIPES as u32,
-            &stripe_texels(tiles),
+            &stripe_texels(&tiles),
         );
         self.period = stripe_period(tiles.len());
     }

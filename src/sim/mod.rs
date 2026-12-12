@@ -109,7 +109,9 @@ impl Sim {
         if !self.clock.paused() {
             let before = self.clock.now();
             let stop = self.clock.advance(real_dt);
-            sensor::take_samples(&self.world, before, self.clock.now());
+            for body in sensor::take_samples(&self.world, before, self.clock.now()) {
+                classifier::update_known_geomes(&self.world, body);
+            }
 
             if let Some(stop) = stop {
                 self.effects.push(SimEffect::Stopped { at: stop });

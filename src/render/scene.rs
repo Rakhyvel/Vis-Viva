@@ -83,8 +83,8 @@ impl SceneRenderer {
         }
     }
 
-    pub fn sync_geology(&mut self, body: Option<Entity>, tiles: &[Knowledge], app: &App) {
-        self.geology.sync(body, tiles, &app.renderer);
+    pub fn sync_geology(&mut self, world: &World, target: Option<(Entity, Layer)>, app: &App) {
+        self.geology.sync(world, target, &app.renderer);
     }
 }
 

@@ -1,7 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
 use apricot::{
     container,
@@ -20,69 +17,31 @@ use crate::{
     },
     render::geology::{overlay_color, HIDDEN, OTHER},
     sim::{
-        bodies::TileMap,
-        classifier::{composition, layer_knowledge, Knowledge},
+        classifier::{composition, KnownGeomes},
         geomes::Layer,
-        sensor::Observations,
     },
 };
 
 const WIDTH: f32 = 280.0;
 
-/// What the geology overlay and the legend show, so that both read the same knowledge
+/// What the geology overlay and the legend show
 pub struct GeologyView {
     /// Whether the overlay shows on the globe
     pub shown: Rc<Cell<bool>>,
     /// The layer that the overlay and the legend show
     pub layer: Layer,
-    /// What the sensors know about that layer of each tile of the selected body
-    pub tiles: Rc<RefCell<Vec<Knowledge>>>,
-    /// The body and layer of `tiles`, and the time of the last build
-    built: Option<(Entity, Layer, f64)>,
 }
 
 impl GeologyView {
     pub fn new() -> Self {
         Self {
             shown: Rc::new(Cell::new(false)),
-            layer: Layer::Crust,
-            tiles: Rc::new(RefCell::new(vec![])),
-            built: None,
+            layer: Layer::Crust, // idk you got a better default, buster?
         }
-    }
-
-    /// Rebuild the knowledge of `body` a few times each second, or empties it if `body` is None
-    pub fn sync(&mut self, world: &World, body: Option<Entity>, seconds: f64) {
-        // how often the knowledge catches up with new readings
-        const REBUILD_S: f64 = 0.25;
-
-        let Some(body) = body else {
-            self.built = None;
-            self.tiles.borrow_mut().clear();
-            return;
-        };
-        let fresh = self.built.is_some_and(|(b, layer, at)| {
-            b == body && layer == self.layer && seconds - at < REBUILD_S
-        });
-        if fresh {
-            return;
-        }
-
-        let observations = world
-            .get::<&Observations>(body)
-            .expect("every body has Observations");
-        let tiles = world
-            .get::<&TileMap>(body)
-            .expect("every body has a TileMap")
-            .tris
-            .len();
-        *self.tiles.borrow_mut() = layer_knowledge(&observations, tiles, self.layer);
-        self.built = Some((body, self.layer, seconds));
     }
 }
 
-/// Make the geology section of a body panel, with a tab for each layer and a legend that adds up the stripes on the globe
-pub(super) fn geology_section(ctx: &PanelCtx) -> Section {
+pub(super) fn geology_section(ctx: &PanelCtx, body: Entity) -> Section {
     let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
     let layer = ctx.geology.layer;
 
@@ -143,10 +102,12 @@ pub(super) fn geology_section(ctx: &PanelCtx) -> Section {
     let hidden = legend_row(ctx, "Hidden", panel_color(HIDDEN[0]), &mut out);
     let unmapped = legend_row(ctx, "Unmapped", STYLE.text_disabled, &mut out);
 
-    let tiles = ctx.geology.tiles.clone();
     out.bindings
-        .push(Binding::new(move |_world: &World, _now: EphemerisTime| {
-            let parts = composition(&tiles.borrow(), layer);
+        .push(Binding::new(move |world: &World, _now: EphemerisTime| {
+            let known = world
+                .get::<&KnownGeomes>(body)
+                .expect("every body has KnownGeomes");
+            let parts = composition(&known, layer);
             for (&(_, solid, shared), (solid_part, striped_part)) in
                 parts.geomes.iter().zip(&geomes)
             {

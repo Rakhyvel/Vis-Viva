@@ -51,5 +51,5 @@ void main() {
     // Light from the camera, so that the night side stays easy to read
     vec3 n = normalize(v_normal);
     float facing = max(dot(n, normalize(u_camera_pos - v_world_pos)), 0.0);
-    color = vec4(sum / weight * (0.6 + 0.4 * facing), 1.0);
+    color = vec4(sum / weight * (0.6 + 0.4 * facing), 0.8);
 }
