@@ -11,6 +11,7 @@ use crate::{
         mission::{BurnPurpose, Command},
         propulsion::{apply_burn, Craft},
         resources::commit_station,
+        sensor::disable_sensors,
         SimEffect,
     },
 };
@@ -137,7 +138,10 @@ pub fn apply(world: &mut World, now: EphemerisTime, event: Event, effects: &mut 
             new_soi_radius,
             ..
         } => {
+            // save the tank levels before the power demand changes
+            commit_station(world, craft, now);
             set_orbit(world, craft, new_craft_orbit, new_parent);
+            disable_sensors(world, craft);
             effects.push(SimEffect::OrbitChanged {
                 craft,
                 soi_radius: Some(new_soi_radius),
@@ -420,5 +424,39 @@ pub fn schedule_events(world: &World, events: &mut EventQueue) {
                 events.push(arrive_et, Event::CompleteCommand { craft: entity });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra_glm::vec3;
+
+    use super::*;
+    use crate::sim::{
+        resources::test_world::{host, sensor},
+        sensor::Sensor,
+    };
+
+    #[test]
+    fn crossing_a_soi_stops_the_sensors_of_that_craft_only() {
+        let (mut world, craft) = host();
+        let other_craft = world.spawn(());
+        let own = sensor(&mut world, craft, 15.0);
+        let other = sensor(&mut world, other_craft, 15.0);
+        let moon = world.spawn(());
+        let event = Event::SoiChange {
+            craft,
+            new_parent: moon,
+            new_craft_orbit: State {
+                r: vec3(2.0, 0.0, 0.0),
+                v: vec3(0.0, 1.0, 0.0),
+                t: EphemerisTime::epoch(),
+            },
+            new_soi_radius: 10.0,
+            desc: "Enters SOI",
+        };
+        apply(&mut world, EphemerisTime::epoch(), event, &mut vec![]);
+        assert!(!world.get::<&Sensor>(own).unwrap().enabled);
+        assert!(world.get::<&Sensor>(other).unwrap().enabled);
     }
 }

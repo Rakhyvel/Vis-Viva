@@ -329,6 +329,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] gotta be able to breed (or clone?) crew
   - [ ] win if you beam a message back to earth, huge amount of power, megaproject
 - [ ] Misc polish
+  - [ ] camera in a rotating parent-body-selected reference frame
   - [ ] spherical planets with textures and normal maps from geomes, keep tiles as projected icosphere
   - [ ] render icon of the body in the panel
   - [ ] what a sensor actually sees in the card! rendered on GPU

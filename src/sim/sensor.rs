@@ -140,6 +140,15 @@ impl Sensor {
     }
 }
 
+/// Stop every sensor on a craft and the crafts that are docked to it
+pub fn disable_sensors(world: &World, craft: Entity) {
+    for (_, (sensor, docking)) in world.query::<(&mut Sensor, &Docking)>().iter() {
+        if dock_root(world, docking.host) == craft {
+            sensor.enabled = false;
+        }
+    }
+}
+
 /// Get the direction that is up in the sensor view for an orbit
 pub fn orbit_up(state: &State) -> DVec3 {
     let normal = state.r.cross(&state.v).normalize();
