@@ -158,12 +158,12 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
       - for each sample, footprint weights W over the tiles inside the FOV, one observation per tile
       - up is perpendicular to the craft's (or root craft's when docked) orbital plane, whichever dir matches the camera's up vector
       - tune the fov_deg and cadence_s against real flybys
-    - [ ] IR spectrometer h_s(g) and Sigma_gs
-    - [ ] observation z = h_s(g) + v_tile + e
+    - [x] IR spectrometer h_s(g) and Sigma_gs
+    - [x] observation z = h_s(g) + v_tile + e
       - h_s(g): what a textbook geome `g` looks like to the sensor `s`, read from the layers `s` can see
       - v_tile ~ N(0, Sigma_gs): how this tile differs from a textbook g. Fixed per tile (seeded from the tile index), not redrawn every obs
       - e ~ N(0, R_s): _small_ instrument noise
-    - [ ] for each (body, tile, sensor), weighted running mean `z_bar` and total weight `n`, W weights count fractionally
+    - [x] for each (body, tile, sensor), weighted running mean `z_bar` and total weight `n`, W weights count fractionally
     - [ ] sensor gets disabled after crossing a SOI
   - [ ] Classifier
     - [ ] posterior per tile, computed on demand from the running means

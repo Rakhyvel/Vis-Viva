@@ -1,13 +1,19 @@
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 use hecs::{Entity, World};
 use nalgebra_glm::DVec3;
+use rand::{rngs::StdRng, Rng, SeedableRng};
+use rand_distr::StandardNormal;
 
 use crate::{
     astro::{epoch::EphemerisTime, state::State},
     sim::{
         bodies::{Body, TileMap},
         docking::{dock_root, Docking},
+        geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
         hierarchy::ParentBody,
         resources::power_factor,
     },
@@ -26,6 +32,27 @@ impl Instrument {
             Instrument::IrSpectrometer => "IR spectrometer",
         }
     }
+
+    /// Get the bands that this instrument reads from a tile
+    pub fn signature(&self, stack: &GeomeStack) -> Vec<Band> {
+        match self {
+            Instrument::IrSpectrometer => ir_signature(stack),
+        }
+    }
+
+    /// Get the stddev of the noise in each band of a full sample
+    fn noise(&self) -> f64 {
+        match self {
+            Instrument::IrSpectrometer => 0.005,
+        }
+    }
+}
+
+/// Holds the expected value of one band for a geome, and how much tiles differ from it
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Band {
+    pub mean: f64,
+    pub sigma: f64,
 }
 
 /// What one pixel of a sensor sees
@@ -38,9 +65,28 @@ pub enum Pixel {
     Body(Option<u32>),
 }
 
-/// The total sample weight on each tile of a body, for each instrument
+/// Holds what an instrument has measured on one tile
+#[derive(Debug, Clone, Default)]
+pub struct TileObservation {
+    pub mean: Vec<f64>,
+    pub weight: f64,
+}
+
+impl TileObservation {
+    /// Adds a reading to the observation
+    fn add(&mut self, reading: &[f64], weight: f64) {
+        // The mean is empty before the first reading
+        self.mean.resize(reading.len(), 0.0);
+        self.weight += weight;
+        for (mean, z) in self.mean.iter_mut().zip(reading) {
+            *mean += weight / self.weight * (z - *mean);
+        }
+    }
+}
+
+/// Holds what each instrument has measured on each tile of a body
 #[derive(Default)]
-pub struct Observations(pub HashMap<Instrument, Vec<f64>>);
+pub struct Observations(pub HashMap<Instrument, Vec<TileObservation>>);
 
 /// A module that measures the body below its craft
 pub struct Sensor {
@@ -94,7 +140,7 @@ impl Sensor {
     }
 }
 
-/// The direction at 90 degrees to the orbit plane of `state`, on the same side as the camera up
+/// Get the direction that is up in the sensor view for an orbit
 pub fn orbit_up(state: &State) -> DVec3 {
     let normal = state.r.cross(&state.v).normalize();
     if normal.z < 0.0 {
@@ -137,6 +183,7 @@ pub fn sensor_pixels(
 pub fn take_samples(world: &World, from: EphemerisTime, to: EphemerisTime) {
     const SAMPLE_PIXELS: usize = 8;
     let secs = |t: EphemerisTime| (t - EphemerisTime::epoch()).as_secs();
+    let mut rng = rand::thread_rng();
 
     for (module, (sensor, docking)) in world.query::<(&Sensor, &Docking)>().iter() {
         if !sensor.enabled {
@@ -149,14 +196,20 @@ pub fn take_samples(world: &World, from: EphemerisTime, to: EphemerisTime) {
         for k in first..=last {
             let t = EphemerisTime::epoch() + EphemerisTime::from_secs(k as f64 * cadence);
             if let Some((body, pixels)) = sensor_pixels(world, module, t, SAMPLE_PIXELS) {
-                observe(world, body, sensor.instrument, &pixels);
+                observe(world, body, sensor.instrument, &pixels, &mut rng);
             }
         }
     }
 }
 
 /// Adds one sample to the observations of `body`, with each tile weighted by its part of the footprint
-fn observe(world: &World, body: Entity, instrument: Instrument, pixels: &[Pixel]) {
+fn observe(
+    world: &World,
+    body: Entity,
+    instrument: Instrument,
+    pixels: &[Pixel],
+    rng: &mut impl Rng,
+) {
     let seen: Vec<u32> = pixels
         .iter()
         .filter_map(|pixel| match pixel {
@@ -168,20 +221,32 @@ fn observe(world: &World, body: Entity, instrument: Instrument, pixels: &[Pixel]
         return;
     }
 
-    let tile_count = world
-        .get::<&TileMap>(body)
-        .expect("every body has a TileMap")
-        .tris
-        .len();
+    // Map each observed tile to its share of the pixels hitting the body
+    let mut footprint: HashMap<u32, f64> = HashMap::new();
+    for tile in &seen {
+        *footprint.entry(*tile).or_insert(0.0) += 1.0 / seen.len() as f64;
+    }
+
+    let geomes = world
+        .get::<&TrueGeomes>(body)
+        .expect("every body has TrueGeomes");
     let mut observations = world
         .get::<&mut Observations>(body)
         .expect("every body has Observations");
-    let weights = observations
+    let tiles = observations
         .0
         .entry(instrument)
-        .or_insert_with(|| vec![0.0; tile_count]);
-    for tile in &seen {
-        weights[*tile as usize] += 1.0 / seen.len() as f64;
+        .or_insert_with(|| vec![TileObservation::default(); geomes.0.len()]);
+    for (tile, weight) in footprint {
+        let z = reading(
+            instrument,
+            body,
+            tile,
+            &geomes.0[tile as usize],
+            weight,
+            rng,
+        );
+        tiles[tile as usize].add(&z, weight);
     }
 }
 
@@ -197,7 +262,9 @@ pub fn tiles_seen(world: &World, body: Entity, instrument: Instrument) -> (usize
         .expect("every body has Observations")
         .0
         .get(&instrument)
-        .map_or(0, |weights| weights.iter().filter(|&&w| w > 0.0).count());
+        .map_or(0, |weights| {
+            weights.iter().filter(|&w| w.weight > 0.0).count()
+        });
     (seen, total)
 }
 
@@ -213,6 +280,67 @@ fn first_hit(origin: DVec3, dir: DVec3, radius: f64) -> Option<DVec3> {
     (t >= 0.0).then(|| origin + t * dir)
 }
 
+/// Gives the bands that an IR spectrometer reads from a tile
+fn ir_signature(stack: &GeomeStack) -> Vec<Band> {
+    // Makes the bands of a crust less deep under regolith
+    const WEATHERED: f64 = 0.3;
+    // Sets how much tiles differ from their geome, as a part of the band depth
+    const SPREAD: f64 = 0.25;
+    // Sets the smallest standard deviation
+    const FLOOR: f64 = 0.01;
+
+    // The band depths at 1, 1.5, and 3 micrometers, for fresh crust with no surface layer
+    let fresh = |crust: CrustGeome| match crust {
+        CrustGeome::Ice => [0.0, 0.5, 0.9],
+        CrustGeome::Mafic => [0.15, 0.0, 0.02],
+        CrustGeome::Basaltic => [0.1, 0.0, 0.02],
+        CrustGeome::Anorthositic => [0.04, 0.0, 0.02],
+        CrustGeome::Silicate => [0.03, 0.0, 0.3],
+    };
+    let depths = match stack.surface {
+        // Frost hides the crust because light goes into only the top micrometers
+        Some(SurfaceGeome::WaterIce) => fresh(CrustGeome::Ice),
+        // Space weathering makes the bands of old dust less deep
+        Some(SurfaceGeome::Regolith) => fresh(stack.crust).map(|depth| depth * WEATHERED),
+        Some(SurfaceGeome::ImpactEjecta) | None => fresh(stack.crust),
+    };
+    depths
+        .map(|mean| Band {
+            mean,
+            sigma: SPREAD * mean + FLOOR,
+        })
+        .into()
+}
+
+/// One reading of `instrument` from `tile` of `body`, from a smaple that gives the tile `weight`
+pub fn reading(
+    instrument: Instrument,
+    body: Entity,
+    tile: u32,
+    stack: &GeomeStack,
+    weight: f64,
+    rng: &mut impl Rng,
+) -> Vec<f64> {
+    // Give each tile a fixed difference from the mean of its geome
+    let mut hasher = DefaultHasher::new();
+    (body, tile, instrument).hash(&mut hasher);
+
+    let mut tile_rng = StdRng::seed_from_u64(hasher.finish());
+
+    // Give more noise to a tile that fills less of the sample
+    let noise = instrument.noise() / weight.sqrt();
+
+    instrument
+        .signature(stack)
+        .iter()
+        .map(|band| {
+            let v: f64 = tile_rng.sample(StandardNormal);
+            let e: f64 = rng.sample(StandardNormal);
+            band.mean + band.sigma * v + noise * e
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use nalgebra_glm::vec3;
@@ -220,7 +348,11 @@ mod tests {
     use super::*;
     use crate::{
         render::icosphere::generate,
-        sim::{bodies::Category, resources::test_world::host},
+        sim::{
+            bodies::Category,
+            geomes::MantleGeome,
+            resources::test_world::{host, panel},
+        },
     };
 
     const N: usize = 16;
@@ -284,14 +416,15 @@ mod tests {
         }
     }
 
-    /// A craft at two radii above a 320 tile body, with a sensor that is on and uses `watts`
+    /// Makes a craft in orbit around a body with tiles, with a sensor that is turned on
     fn orbiting(watts: f32) -> (World, Entity, Entity) {
         let (mut world, craft) = host();
-        let body = world.spawn((
-            test_body(),
-            TileMap::new(generate(2).tile_tris),
-            Observations::default(),
-        ));
+        let tiles = TileMap::new(generate(2).tile_tris);
+        let geomes = TrueGeomes(vec![
+            stack(None, CrustGeome::Mafic, MantleGeome::Rock);
+            tiles.tris.len()
+        ]);
+        let body = world.spawn((test_body(), tiles, geomes, Observations::default()));
         let state = State {
             r: vec3(2.0, 0.0, 0.0),
             v: vec3(0.0, 0.5f64.sqrt(), 0.0),
@@ -321,7 +454,7 @@ mod tests {
             .unwrap()
             .0
             .get(&Instrument::IrSpectrometer)
-            .map_or(0.0, |weights| weights.iter().sum())
+            .map_or(0.0, |tiles| tiles.iter().map(|tile| tile.weight).sum())
     }
 
     fn ten_cadences(world: &World) {
@@ -352,5 +485,84 @@ mod tests {
         }
         ten_cadences(&world);
         assert_eq!(total_weight(&world, body), 0.0);
+    }
+
+    const IR: Instrument = Instrument::IrSpectrometer;
+
+    fn stack(surface: Option<SurfaceGeome>, crust: CrustGeome, mantle: MantleGeome) -> GeomeStack {
+        GeomeStack {
+            surface,
+            crust,
+            mantle,
+        }
+    }
+
+    #[test]
+    fn frost_hides_the_crust_and_mantle_from_the_ir_spectrometer() {
+        let frost = Some(SurfaceGeome::WaterIce);
+        assert_eq!(
+            IR.signature(&stack(frost, CrustGeome::Mafic, MantleGeome::Iron)),
+            IR.signature(&stack(frost, CrustGeome::Anorthositic, MantleGeome::Ocean)),
+        );
+    }
+
+    #[test]
+    fn regolith_makes_the_iron_band_less_deep_but_maria_stay_deeper_than_highlands() {
+        let iron = |surface, crust| IR.signature(&stack(surface, crust, MantleGeome::Rock))[0].mean;
+        let dust = Some(SurfaceGeome::Regolith);
+        let ejecta = Some(SurfaceGeome::ImpactEjecta);
+        assert!(iron(dust, CrustGeome::Mafic) < iron(ejecta, CrustGeome::Mafic));
+        assert!(iron(dust, CrustGeome::Mafic) > iron(dust, CrustGeome::Anorthositic));
+    }
+
+    fn read(tile: u32, weight: f64, rng: &mut StdRng) -> Vec<f64> {
+        let fresh_mare = stack(
+            Some(SurfaceGeome::ImpactEjecta),
+            CrustGeome::Mafic,
+            MantleGeome::Rock,
+        );
+        reading(IR, Entity::DANGLING, tile, &fresh_mare, weight, rng)
+    }
+
+    #[test]
+    fn each_tile_differs_from_its_geome_in_its_own_fixed_way() {
+        let mut rng = StdRng::seed_from_u64(0);
+        // A reading with infinite weight has no noise
+        let exact = f64::INFINITY; // had this bug on CAPSTONE once, couldn't figure out why our filter wasn't converging!
+        assert_eq!(read(7, exact, &mut rng), read(7, exact, &mut rng));
+        assert_ne!(read(7, exact, &mut rng), read(8, exact, &mut rng));
+    }
+
+    #[test]
+    fn a_tile_that_fills_less_of_the_sample_reads_with_more_noise() {
+        let mut rng = StdRng::seed_from_u64(0);
+        let exact = read(7, f64::INFINITY, &mut rng)[0];
+        let mut spread = |weight| {
+            (0..1000)
+                .map(|_| (read(7, weight, &mut rng)[0] - exact).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        assert!(spread(0.01) > 5.0 * spread(1.0));
+    }
+
+    #[test]
+    fn a_tile_observation_is_the_weighted_mean_of_its_readings() {
+        let mut tile = TileObservation::default();
+        tile.add(&[1.0, 10.0], 1.0);
+        tile.add(&[4.0, 40.0], 0.5);
+        assert_eq!(tile.weight, 1.5);
+        assert!((tile.mean[0] - 2.0).abs() < 1e-12);
+        assert!((tile.mean[1] - 20.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn each_tile_that_the_sensor_sees_gets_a_mean_in_every_band() {
+        let (world, _, body) = orbiting(0.0);
+        ten_cadences(&world);
+        let observations = world.get::<&Observations>(body).unwrap();
+        for tile in observations.0[&IR].iter().filter(|tile| tile.weight > 0.0) {
+            assert_eq!(tile.mean.len(), 3);
+        }
     }
 }
