@@ -7,8 +7,9 @@ use nalgebra_glm::{vec2, Vec2};
 use crate::{
     astro::epoch::EphemerisTime,
     hud::{
+        format, header_label,
         panel::{CommandMessages, PanelCtx},
-        Binding, Section,
+        set_if_changed, stat_row, Binding, Section,
     },
     sim::{
         docking::Docking,
@@ -22,12 +23,6 @@ pub fn craft_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     let mut out = Section::default();
 
     const WIDTH: f32 = 280.0;
-    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
-    let font_small_bold = ctx
-        .app
-        .renderer
-        .get_font_id_from_name("font-small-bold")
-        .unwrap();
 
     let craft_dv_text = Rc::new(RefCell::new(String::new()));
 
@@ -39,19 +34,22 @@ pub fn craft_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     } else {
         out.merge(mission_section(ctx, selected));
     }
-
-    out.push(Label::new("ENGINE", font_small_bold, &ctx.app.renderer));
-
-    out.push(Label::new(craft_dv_text.clone(), font, &ctx.app.renderer).color(STYLE.text));
+    out.push(header_label("Engine", ctx.app));
+    out.push(stat_row(
+        "Delta-v",
+        craft_dv_text.clone(),
+        STYLE.text,
+        WIDTH,
+        ctx.app,
+    ));
 
     out.bindings.push(Binding::new({
         let craft_dv_text = craft_dv_text.clone();
         move |world: &World, now: EphemerisTime| {
-            let craft_dv = craft_dv(world, selected, now);
-            let s = format!("Total dv: {:.0} m/s", craft_dv);
-            if *craft_dv_text.borrow() != s {
-                *craft_dv_text.borrow_mut() = s;
-            }
+            set_if_changed(
+                &craft_dv_text,
+                format!("{:.0} m/s", craft_dv(world, selected, now)),
+            );
         }
     }));
 
@@ -62,11 +60,7 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
     let mut out = Section::default();
 
     const WIDTH: f32 = 280.0;
-    let font_small_bold = ctx
-        .app
-        .renderer
-        .get_font_id_from_name("font-small-bold")
-        .unwrap();
+    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
     let font_small_italic = ctx
         .app
         .renderer
@@ -77,7 +71,7 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
 
     let is_idle = craft.command.is_none();
 
-    out.push(Label::new("MISSION", font_small_bold, &ctx.app.renderer));
+    out.push(header_label("Mission", ctx.app));
 
     if let Some(command) = &craft.command {
         let (verb, target) = command.title_parts();
@@ -88,14 +82,13 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "???".into());
 
-        let title = format!("{verb} {name}").to_uppercase();
-
+        let title = format!("{verb} {name}");
         let header = if craft.command_scheduled {
             title
         } else {
-            format!("{} - QUEUED", title)
+            format!("{title} (queued)")
         };
-        out.push(Label::new(header, font_small_bold, &ctx.app.renderer).color(STYLE.accent));
+        out.push(Label::new(header, font, &ctx.app.renderer).color(STYLE.accent));
 
         for burn in command.burn_schedule() {
             out.merge(burn_card(ctx, &burn));
@@ -109,7 +102,7 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
         }
     } else {
         out.push(
-            Label::new("NO MISSION ASSIGNED", font_small_italic, &ctx.app.renderer)
+            Label::new("No mission", font_small_italic, &ctx.app.renderer)
                 .color(STYLE.text_disabled),
         );
     }
@@ -186,14 +179,7 @@ fn burn_card(ctx: &PanelCtx, burn: &ScheduledBurn) -> Section {
     out.bindings.push(Binding::new({
         let burn_t = burn.t();
         move |_world, now: EphemerisTime| {
-            let s = if now >= burn_t {
-                "DONE".into()
-            } else {
-                format!("T- {}", (burn_t - now).short_duration())
-            };
-            if *countdown.borrow() != s {
-                *countdown.borrow_mut() = s;
-            }
+            set_if_changed(&countdown, format::countdown(burn_t, now));
         }
     }));
     out

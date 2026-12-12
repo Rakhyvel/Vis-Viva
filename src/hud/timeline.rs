@@ -192,14 +192,14 @@ pub fn build_marks(sim: &Sim) -> Vec<TimelineMark> {
                 t: et,
                 kind: MarkKind::Critical,
                 subject: named.name.clone(),
-                detail: format!("{} Depleted", resource.long_name()),
+                detail: format!("{} depleted", resource.long_name()),
             })
         } else {
             marks.push(TimelineMark {
                 t: et,
                 kind: MarkKind::Good,
                 subject: named.name.clone(),
-                detail: format!("{} Filled", resource.long_name()),
+                detail: format!("{} filled", resource.long_name()),
             })
         }
     }

@@ -8,6 +8,7 @@ use crate::{
         units::{EARTH_RADII_PER_AU, KM_PER_EARTH_RADIUS},
     },
     hud::{
+        header_label,
         panel::{CommandMessages, PanelCtx},
         stat_row, Section,
     },
@@ -24,11 +25,6 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     const WIDTH: f32 = 280.0;
 
     let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
-    let font_small_bold = ctx
-        .app
-        .renderer
-        .get_font_id_from_name("font-small-bold")
-        .unwrap();
 
     let body = ctx.world.get::<&Body>(selected).unwrap();
     let inventory = ctx.world.get::<&PartInventory>(selected).unwrap();
@@ -53,10 +49,10 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         let inc = state.inclination();
 
         let orbit_rows = [
-            ("APOAPSIS", apo.map_or("-".into(), dist)),
-            ("PERIAPSIS", dist(peri)),
-            ("ECCENTRICITY", format!("{:.3}", ecc)),
-            ("INCLINATION", format!("{:.1} deg", inc.to_degrees())),
+            ("Apoapsis", apo.map_or("-".into(), dist)),
+            ("Periapsis", dist(peri)),
+            ("Eccentricity", format!("{:.3}", ecc)),
+            ("Inclination", format!("{:.1} deg", inc.to_degrees())),
         ];
 
         widgets.extend(orbit_rows.iter().map(|(k, v)| {
@@ -68,15 +64,15 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
 
     let body_rows = [
         // TODO: Support earth symbol and exponents in apricot's font cache
-        ("RADIUS", format!("{:.1} ER", body.body_radius)),
-        ("MASS", format!("{:.3} EM", body.mass())),
-        ("DENSITY", format!("{:.1} g/cm^3", body.density)),
-        ("DAY", format!("{:.1} hrs", body.rotation_period_hours)),
+        ("Radius", format!("{:.1} ER", body.body_radius)),
+        ("Mass", format!("{:.3} EM", body.mass())),
+        ("Density", format!("{:.1} g/cm^3", body.density)),
+        ("Day length", format!("{:.1} h", body.rotation_period_hours)),
         // TODO: Replace the following with sensor estimates
-        ("PRESSURE", String::from("-")),
-        ("TEMPERATURE", String::from("-")),
-        ("CORE MASS", String::from("-")),
-        ("MAGNETIC", String::from("-")),
+        ("Pressure", String::from("-")),
+        ("Temperature", String::from("-")),
+        ("Core mass", String::from("-")),
+        ("Magnetic field", String::from("-")),
     ];
 
     // Know: name, radius, mass, density, orbital radius, rotation in hours
@@ -111,10 +107,9 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     if !children.is_empty() {
         let has_parent = ctx.world.get::<&ParentBody>(selected).is_ok();
         out.push(Rule::horizontal(WIDTH));
-        out.push(Label::new(
-            if has_parent { "MOONS" } else { "PLANETS" },
-            font_small_bold,
-            &ctx.app.renderer,
+        out.push(header_label(
+            if has_parent { "Moons" } else { "Planets" },
+            ctx.app,
         ));
         out.widgets.extend(children.iter().filter_map(|e| {
             let child_name = ctx.world.get::<&Named>(*e).ok()?;
@@ -136,7 +131,7 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
 
     if !craft.is_empty() {
         out.push(Rule::horizontal(WIDTH));
-        out.push(Label::new("CRAFT", font_small_bold, &ctx.app.renderer));
+        out.push(header_label("Craft", ctx.app));
         out.widgets.extend(craft.iter().filter_map(|e| {
             let child_name = ctx.world.get::<&Named>(*e).ok()?;
             Some(Box::new(

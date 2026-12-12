@@ -20,7 +20,8 @@ const ET_PER_MINUTE: f64 = SECONDS_PER_MINUTE * ET_PER_SECOND;
 const ET_PER_HOUR: f64 = SECONDS_PER_HOUR * ET_PER_SECOND;
 
 impl EphemerisTime {
-    const EPOCH_UNIX_SECS: i64 = -62_167_219_200;
+    /// the calendar date that the game starts with
+    const EPOCH_UNIX_SECS: i64 = -62_135_596_800;
 
     pub const fn new(microsecs: i64) -> Self {
         Self(microsecs)

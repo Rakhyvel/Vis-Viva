@@ -14,10 +14,10 @@ pub struct Clock {
 
 impl Clock {
     const RATES: [(f64, &'static str); 6] = [
-        (SECONDS_PER_HOUR, "1 hr/s"),
-        (6.0 * SECONDS_PER_HOUR, "6 hrs/s"),
-        (SECONDS_PER_DAY, "1 day/s"),
-        (3.0 * SECONDS_PER_DAY, "3 days/s"),
+        (SECONDS_PER_HOUR, "1 h/s"),
+        (6.0 * SECONDS_PER_HOUR, "6 h/s"),
+        (SECONDS_PER_DAY, "1 d/s"),
+        (3.0 * SECONDS_PER_DAY, "3 d/s"),
         (7.0 * SECONDS_PER_DAY, "1 wk/s"),
         (30.0 * SECONDS_PER_DAY, "1 mo/s"),
     ];

@@ -78,6 +78,24 @@ impl Section {
     }
 }
 
+/// Make a label that names a value
+pub fn key_label(text: &str, app: &App) -> Label {
+    let font = app
+        .renderer
+        .get_font_id_from_name("font")
+        .expect("font is loaded at app startup");
+    Label::new(text, font, &app.renderer).color(STYLE.text_secondary)
+}
+
+/// Make a label that names a group of rows
+pub fn header_label(text: &str, app: &App) -> Label {
+    let font = app
+        .renderer
+        .get_font_id_from_name("font-small-bold")
+        .expect("font is loaded at app startup");
+    Label::new(text.to_uppercase(), font, &app.renderer).color(STYLE.text_secondary)
+}
+
 pub fn stat_row<Msg: Clone + 'static>(
     key: &str,
     value: impl Into<BoundText>,
@@ -86,12 +104,8 @@ pub fn stat_row<Msg: Clone + 'static>(
     app: &App,
 ) -> Container<Msg> {
     let font = app.renderer.get_font_id_from_name("font").unwrap();
-    let font_small = app
-        .renderer
-        .get_font_id_from_name("font-small-bold")
-        .unwrap();
     container!(
-        Label::new(key, font_small, &app.renderer).color(STYLE.text_secondary),
+        key_label(key, app),
         Label::new(value, font, &app.renderer).color(value_color),
     )
     .flow(Flow::Horizontal)
