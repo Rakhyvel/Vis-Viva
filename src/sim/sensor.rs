@@ -41,9 +41,9 @@ impl Instrument {
     }
 
     /// Get the stddev of the noise in each band of a full sample
-    fn noise(&self) -> f64 {
+    pub fn noise(&self) -> f64 {
         match self {
-            Instrument::IrSpectrometer => 0.005,
+            Instrument::IrSpectrometer => 0.02,
         }
     }
 }
@@ -293,10 +293,10 @@ fn first_hit(origin: DVec3, dir: DVec3, radius: f64) -> Option<DVec3> {
 fn ir_signature(stack: &GeomeStack) -> Vec<Band> {
     // Makes the bands of a crust less deep under regolith
     const WEATHERED: f64 = 0.3;
-    // Sets how much tiles differ from their geome, as a part of the band depth
-    const SPREAD: f64 = 0.25;
-    // Sets the smallest standard deviation
-    const FLOOR: f64 = 0.01;
+    // How much tiles differ from their geome, as a part of the band depth
+    const SPREAD: f64 = 0.1;
+    // The smallest standard deviation between tiles
+    const FLOOR: f64 = 0.003;
 
     // The band depths at 1, 1.5, and 3 micrometers, for fresh crust with no surface layer
     let fresh = |crust: CrustGeome| match crust {

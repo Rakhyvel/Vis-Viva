@@ -124,7 +124,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
 - [ ] Science
   - Rules:
     - Sensors reduce ambiguity. They differ in what they can see, not how well they can see.
-    - Instruments are precise. Uncertainty comes from geomes that look alike to the sensor, not from noisy sensor readings
+    - Uncertainty comes from geomes that look alike to the sensor. Noise blurs only neighbouring geomes and more passes remove it, but lookalikes need a different sensor
     - Don't show sigmas or percentages. Show what's been ruled out and what's left
   - [ ] Geomes (biomes but for geology)
     - every tile is a stack of geomes, one per layer: Option<surface>, crust, mantle
@@ -162,11 +162,11 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [x] observation z = h_s(g) + v_tile + e
       - h_s(g): what a textbook geome `g` looks like to the sensor `s`, read from the layers `s` can see
       - v_tile ~ N(0, Sigma_gs): how this tile differs from a textbook g. Fixed per tile (seeded from the tile index), not redrawn every obs
-      - e ~ N(0, R_s): _small_ instrument noise
+      - e ~ N(0, R_s / w) instrument noise, more on a tile with less of the footprint `w`. One pass blurs neighbouring geomes, many passes average it out
     - [x] for each (body, tile, sensor), weighted running mean `z_bar` and total weight `n`, W weights count fractionally
-    - [ ] sensor gets disabled after crossing a SOI
+    - [x] sensor gets disabled after crossing a SOI
   - [ ] Classifier
-    - [ ] posterior per tile, computed on demand from the running means
+    - [x] posterior per tile, computed on demand from the running means
       - P(g | data) ~ P(g) * prod_s N(z_bar_s; h_s(g), Sigma_gs + R_s / n_s)
       - more obs shrink R/n (which is already small) but never Sigma
       - lookalike geomes stay lookalikes until a new sensor gives a different view

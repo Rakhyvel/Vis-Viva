@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub mod bodies;
+pub mod classifier;
 pub mod clock;
 pub mod docking;
 pub mod events;

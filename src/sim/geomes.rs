@@ -28,12 +28,56 @@ pub enum MantleGeome {
     Iron,
 }
 
+impl SurfaceGeome {
+    /// Lists every surface geome
+    pub const ALL: [SurfaceGeome; 3] = [
+        SurfaceGeome::WaterIce,
+        SurfaceGeome::Regolith,
+        SurfaceGeome::ImpactEjecta,
+    ];
+}
+
+impl CrustGeome {
+    /// Lists every crust geome
+    pub const ALL: [CrustGeome; 5] = [
+        CrustGeome::Ice,
+        CrustGeome::Mafic,
+        CrustGeome::Anorthositic,
+        CrustGeome::Basaltic,
+        CrustGeome::Silicate,
+    ];
+}
+
+impl MantleGeome {
+    /// Lists every mantle geome
+    pub const ALL: [MantleGeome; 3] = [MantleGeome::Rock, MantleGeome::Ocean, MantleGeome::Iron];
+}
+
 /// Full slice down
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GeomeStack {
     pub surface: Option<SurfaceGeome>,
     pub crust: CrustGeome,
     pub mantle: MantleGeome,
+}
+
+impl GeomeStack {
+    /// Gives every geome stack that a tile can have
+    pub fn all() -> Vec<GeomeStack> {
+        let mut stacks = vec![];
+        for surface in std::iter::once(None).chain(SurfaceGeome::ALL.map(Some)) {
+            for crust in CrustGeome::ALL {
+                for mantle in MantleGeome::ALL {
+                    stacks.push(GeomeStack {
+                        surface,
+                        crust,
+                        mantle,
+                    });
+                }
+            }
+        }
+        stacks
+    }
 }
 
 pub struct TrueGeomes(pub Vec<GeomeStack>);
