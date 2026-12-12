@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use apricot::{
     app::App,
     container,
-    ui::{Align, BoundText, Container, Flow, Justify, Label, Widget, STYLE},
+    ui::{Align, Bound, BoundText, Container, Flow, Justify, Label, Widget, STYLE},
 };
 use hecs::World;
 use nalgebra_glm::{vec2, Vec4};
@@ -99,7 +99,7 @@ pub fn header_label(text: &str, app: &App) -> Label {
 pub fn stat_row<Msg: Clone + 'static>(
     key: &str,
     value: impl Into<BoundText>,
-    value_color: Vec4,
+    value_color: impl Into<Bound<Vec4>>,
     width: f32,
     app: &App,
 ) -> Container<Msg> {

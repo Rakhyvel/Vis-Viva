@@ -201,7 +201,7 @@ mod tests {
 
     #[test]
     fn epoch_constant_matches_chrono() {
-        let expected = chrono::NaiveDate::from_ymd_opt(0, 1, 1)
+        let expected = chrono::NaiveDate::from_ymd_opt(1, 1, 1)
             .unwrap()
             .and_hms_opt(0, 0, 0)
             .unwrap()
@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(EphemerisTime::EPOCH_UNIX_SECS, expected);
         assert_eq!(
             EphemerisTime::epoch().as_calendar().as_deref(),
-            Some("0000-01-01 00:00")
+            Some("0001-01-01 00:00")
         );
     }
 

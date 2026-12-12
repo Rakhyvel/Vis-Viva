@@ -11,10 +11,13 @@ use apricot::{
     },
 };
 use hecs::{Entity, World};
-use nalgebra_glm::vec2;
+use nalgebra_glm::{vec2, Vec4};
 
 use crate::{
-    astro::{epoch::EphemerisTime, units::KM_PER_EARTH_RADIUS},
+    astro::{
+        epoch::EphemerisTime,
+        units::{KM_PER_EARTH_RADIUS, SECONDS_PER_DAY},
+    },
     hud::{
         format, header_label, key_label,
         panel::{CommandMessages, PanelCtx},
@@ -28,8 +31,8 @@ use crate::{
         industry::{factory_power_factor, Factory},
         propulsion::Craft,
         resources::{
-            resource_store_amount, station_r_au, station_resource_amount_flow, Electrolyzer, Miner,
-            Resource, ResourceStore, SolarPanel,
+            power_factor, resource_store_amount, station_r_au, station_resource_amount_flow,
+            Electrolyzer, Miner, Resource, ResourceStore, SolarPanel,
         },
         sensor::{sensor_pixels, tiles_seen, Sensor},
         world_position::WorldPosition,
@@ -56,10 +59,66 @@ fn row(
         .padding(vec2(0.0, 0.0))
 }
 
+/// Holds what a switch row shows, for a binding to update
+#[derive(Clone)]
+struct Switch {
+    enabled: Rc<Cell<bool>>,
+    status: Rc<RefCell<String>>,
+    color: Rc<Cell<Vec4>>,
+}
+
+impl Switch {
+    fn new() -> Self {
+        Self {
+            enabled: Rc::new(Cell::new(false)),
+            status: Rc::new(RefCell::new(String::new())),
+            color: Rc::new(Cell::new(STYLE.text)),
+        }
+    }
+
+    /// Show a module that uses `watts` when it runs at full power
+    fn show(&self, enabled: bool, watts: f32, factor: f32, idle: Option<&str>) {
+        let (status, color) = switch_status(enabled, watts, factor, idle);
+        self.enabled.set(enabled);
+        set_if_changed(&self.status, status);
+        self.color.set(color)
+    }
+}
+
+/// Get the text and color beside the toggle of a module, from its state and the power that its host can give
+fn switch_status(enabled: bool, watts: f32, factor: f32, idle: Option<&str>) -> (String, Vec4) {
+    if !enabled {
+        // A module that is off shows what it uses when it is on
+        (format::power(-watts), STYLE.text_disabled)
+    } else if let Some(reason) = idle {
+        (reason.into(), STYLE.warning)
+    } else if factor <= 0.0 {
+        ("no power".into(), STYLE.negative)
+    } else if factor < 1.0 {
+        (format!("{:.0}% power", factor * 100.0), STYLE.warning)
+    } else {
+        (format::power(-watts), STYLE.text)
+    }
+}
+
+/// Get the alert color of a tank, or None if the tank does not need attention
+fn tank_alert(amount: f32, rate: f32) -> Option<Vec4> {
+    // Sets how early a tank that empties shows a warning
+    const SOON_S: f32 = 30.0 * SECONDS_PER_DAY as f32;
+    if rate >= 0.0 {
+        None
+    } else if amount <= 0.0 {
+        Some(STYLE.negative)
+    } else if amount / -rate < SOON_S {
+        Some(STYLE.warning)
+    } else {
+        None
+    }
+}
+
 fn switch_row(
     name: &str,
-    power: &Rc<RefCell<String>>,
-    enabled: &Rc<Cell<bool>>,
+    switch: &Switch,
     msg: CommandMessages,
     ctx: &PanelCtx,
 ) -> Container<CommandMessages> {
@@ -67,8 +126,8 @@ fn switch_row(
     row(
         key_label(name, ctx.app),
         container![
-            Label::new(power.clone(), font, &ctx.app.renderer),
-            Toggle::new("", enabled.clone(), font, &ctx.app.renderer).on_toggle(msg),
+            Label::new(switch.status.clone(), font, &ctx.app.renderer).color(switch.color.clone()),
+            Toggle::new("", switch.enabled.clone(), font, &ctx.app.renderer).on_toggle(msg),
         ]
         .flow(Flow::Horizontal)
         .cross_align(Align::Center)
@@ -78,12 +137,6 @@ fn switch_row(
 
 pub fn module_list(ctx: &PanelCtx, station: Entity) -> Section {
     let mut out = Section::default();
-
-    let font_small_bold = ctx
-        .app
-        .renderer
-        .get_font_id_from_name("font-small-bold")
-        .unwrap();
 
     let total = ctx.world.get::<&PortHost>(station).unwrap().ports;
     let used = total - free_ports(&ctx.world, station);
@@ -274,15 +327,13 @@ fn fabricator_section(ctx: &PanelCtx, module: Entity) -> Section {
     };
     let part_name = ctx.parts.get(job.part_id).unwrap().name.clone();
 
-    let power = Rc::new(RefCell::new(String::new()));
-    let enabled = Rc::new(Cell::new(true));
+    let switch = Switch::new();
     let progress = Rc::new(Cell::new(0.0));
     let countdown = Rc::new(RefCell::new(String::new()));
 
     out.push(switch_row(
         "Fabricator",
-        &power,
-        &enabled,
+        &switch,
         CommandMessages::ToggleFabricator {
             fabricator_entity: module,
         },
@@ -321,27 +372,24 @@ fn fabricator_section(ctx: &PanelCtx, module: Entity) -> Section {
                 },
             );
 
-            enabled.set(factory.enabled);
-            let watts = if factory.enabled {
-                -factory.power_watts
-            } else {
-                0.0
-            };
-            set_if_changed(&power, format::power(watts));
+            switch.show(factory.enabled, factory.power_watts, factor, None);
         }));
 
     out
 }
 
 fn electrolyzer_section(ctx: &PanelCtx, module: Entity) -> Section {
-    let power = Rc::new(RefCell::new(String::new()));
-    let enabled = Rc::new(Cell::new(false));
+    let host = ctx
+        .world
+        .get::<&Docking>(module)
+        .expect("modules dock to a host")
+        .host;
+    let switch = Switch::new();
 
     let mut out = Section::default();
     out.push(switch_row(
         "Electrolyzer",
-        &power,
-        &enabled,
+        &switch,
         CommandMessages::ToggleElectrolyzer {
             electrolyzer_entity: module,
         },
@@ -351,9 +399,8 @@ fn electrolyzer_section(ctx: &PanelCtx, module: Entity) -> Section {
     out.bindings
         .push(Binding::new(move |world: &World, _now: EphemerisTime| {
             if let Ok(el) = world.get::<&Electrolyzer>(module) {
-                enabled.set(el.enabled);
-                let watts = if el.enabled { -el.power_watts } else { 0.0 };
-                set_if_changed(&power, format::power(watts));
+                let idle = (!el.is_running(world, host)).then_some("no water");
+                switch.show(el.enabled, el.power_watts, power_factor(world, host), idle);
             }
         }));
 
@@ -361,14 +408,17 @@ fn electrolyzer_section(ctx: &PanelCtx, module: Entity) -> Section {
 }
 
 fn miner_section(ctx: &PanelCtx, module: Entity) -> Section {
-    let power = Rc::new(RefCell::new(String::new()));
-    let enabled = Rc::new(Cell::new(false));
+    let host = ctx
+        .world
+        .get::<&Docking>(module)
+        .expect("modules dock to a host")
+        .host;
+    let switch = Switch::new();
 
     let mut out = Section::default();
     out.push(switch_row(
         "Miner",
-        &power,
-        &enabled,
+        &switch,
         CommandMessages::ToggleMiner {
             miner_entity: module,
         },
@@ -378,13 +428,13 @@ fn miner_section(ctx: &PanelCtx, module: Entity) -> Section {
     out.bindings
         .push(Binding::new(move |world: &World, _now: EphemerisTime| {
             if let Ok(miner) = world.get::<&Miner>(module) {
-                enabled.set(miner.enabled);
-                let watts = if miner.enabled {
-                    -miner.power_watts
-                } else {
-                    0.0
-                };
-                set_if_changed(&power, format::power(watts));
+                let idle = (!miner.is_running(world, host)).then_some("not landed");
+                switch.show(
+                    miner.enabled,
+                    miner.power_watts,
+                    power_factor(world, host),
+                    idle,
+                );
             }
         }));
 
@@ -395,16 +445,19 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
     const VIEW_PIXELS: usize = 16;
 
     let instrument = ctx.world.get::<&Sensor>(module).unwrap().instrument;
-    let power = Rc::new(RefCell::new(String::new()));
-    let enabled = Rc::new(Cell::new(false));
+    let host = ctx
+        .world
+        .get::<&Docking>(module)
+        .expect("modules dock to a host")
+        .host;
+    let switch = Switch::new();
     let pixels = Rc::new(RefCell::new(vec![]));
     let coverage = Rc::new(RefCell::new(String::new()));
 
     let mut out = Section::default();
     out.push(switch_row(
         instrument.name(),
-        &power,
-        &enabled,
+        &switch,
         CommandMessages::ToggleSensor {
             sensor_entity: module,
         },
@@ -424,18 +477,21 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
             let Ok(sensor) = world.get::<&Sensor>(module) else {
                 return;
             };
-            enabled.set(sensor.enabled);
-            let watts = if sensor.enabled {
-                -sensor.power_watts
-            } else {
-                0.0
-            };
-            set_if_changed(&power, format::power(watts));
-
             let view = sensor_pixels(world, module, now, VIEW_PIXELS);
             let seen = view
                 .as_ref()
                 .map(|(body, _)| tiles_seen(world, *body, sensor.instrument));
+            let idle = match seen {
+                None => Some("no orbit"),
+                Some((_, 0)) => Some("no surface"),
+                Some(_) => None,
+            };
+            switch.show(
+                sensor.enabled,
+                sensor.power_watts,
+                power_factor(world, host),
+                idle,
+            );
             set_if_changed(
                 &coverage,
                 match seen {
@@ -506,4 +562,58 @@ fn reserved_port_section(ctx: &PanelCtx, fab: Entity, part_id: u64) -> Section {
     }));
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_module_that_is_off_shows_its_rated_power_dimmed() {
+        assert_eq!(
+            switch_status(false, 5000.0, 1.0, None),
+            ("-5.00 kW".into(), STYLE.text_disabled)
+        );
+    }
+
+    #[test]
+    fn a_module_that_cannot_run_says_why() {
+        assert_eq!(
+            switch_status(true, 5000.0, 1.0, Some("no water")),
+            ("no water".into(), STYLE.warning)
+        );
+    }
+
+    #[test]
+    fn a_starved_module_shows_its_share_of_the_power() {
+        assert_eq!(
+            switch_status(true, 15.0, 0.4, None),
+            ("40% power".into(), STYLE.warning)
+        );
+        assert_eq!(
+            switch_status(true, 15.0, 0.0, None),
+            ("no power".into(), STYLE.negative)
+        );
+    }
+
+    #[test]
+    fn a_running_module_shows_its_power() {
+        assert_eq!(
+            switch_status(true, 15.0, 1.0, None),
+            ("-15 W".into(), STYLE.text)
+        );
+    }
+
+    #[test]
+    fn a_tank_that_empties_soon_shows_a_warning() {
+        let day = SECONDS_PER_DAY as f32;
+        assert_eq!(tank_alert(10.0 * day, -1.0), Some(STYLE.warning));
+        assert_eq!(tank_alert(100.0 * day, -1.0), None);
+    }
+
+    #[test]
+    fn an_empty_tank_that_something_needs_is_critical() {
+        assert_eq!(tank_alert(0.0, -1.0), Some(STYLE.negative));
+        assert_eq!(tank_alert(0.0, 0.0), None);
+    }
 }
