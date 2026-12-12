@@ -15,10 +15,10 @@ use crate::{
         panel::{CommandMessages, PanelCtx},
         Binding, Section,
     },
-    render::geology::{overlay_color, HIDDEN, OTHER},
+    render::geology::{overlay_color, FADED, HIDDEN, OTHER},
     sim::{
         classifier::{composition, KnownGeomes},
-        geomes::Layer,
+        geomes::{Geome, Layer},
     },
 };
 
@@ -30,6 +30,8 @@ pub struct GeologyView {
     pub shown: Rc<Cell<bool>>,
     /// The layer that the overlay and the legend show
     pub layer: Layer,
+    /// The one geome that keeps its color on the globe, or None to color every geome
+    pub isolated: Option<Geome>,
 }
 
 impl GeologyView {
@@ -37,7 +39,13 @@ impl GeologyView {
         Self {
             shown: Rc::new(Cell::new(false)),
             layer: Layer::Crust, // idk you got a better default, buster?
+            isolated: None,
         }
+    }
+
+    /// Get the parts of the view that change what the panel holds
+    pub fn layout_key(&self) -> (Layer, Option<Geome>) {
+        (self.layer, self.isolated)
     }
 }
 
@@ -86,21 +94,36 @@ pub(super) fn geology_section(ctx: &PanelCtx, body: Entity) -> Section {
             .gap(4.0),
     );
 
+    let isolated = ctx.geology.isolated;
     let geomes: Vec<_> = layer
         .geomes()
         .into_iter()
         .map(|geome| {
-            legend_row(
-                ctx,
-                geome.name(),
-                panel_color(overlay_color(geome)),
-                &mut out,
-            )
+            let color = panel_color(overlay_color(geome));
+            // The bars match the globe, where every geome but the isolated one fades
+            let bar = if isolated.is_some_and(|i| i != geome) {
+                panel_color(FADED)
+            } else {
+                color
+            };
+            legend_row(isolate_button(ctx, geome), color, bar, &mut out)
         })
         .collect();
-    let other = legend_row(ctx, "Other", panel_color(OTHER), &mut out);
-    let hidden = legend_row(ctx, "Hidden", panel_color(HIDDEN[0]), &mut out);
-    let unmapped = legend_row(ctx, "Unmapped", STYLE.text_disabled, &mut out);
+    let other_color = panel_color(OTHER);
+    let other = legend_row(plain_name(ctx, "Other"), other_color, other_color, &mut out);
+    let hidden_color = panel_color(HIDDEN[0]);
+    let hidden = legend_row(
+        plain_name(ctx, "Hidden"),
+        hidden_color,
+        hidden_color,
+        &mut out,
+    );
+    let unmapped = legend_row(
+        plain_name(ctx, "Unmapped"),
+        STYLE.text_disabled,
+        STYLE.text_disabled,
+        &mut out,
+    );
 
     out.bindings
         .push(Binding::new(move |world: &World, _now: EphemerisTime| {
@@ -122,26 +145,25 @@ pub(super) fn geology_section(ctx: &PanelCtx, body: Entity) -> Section {
     out
 }
 
-/// Makes one legend row, and gives the cells that set its solid part and its striped part
 fn legend_row(
-    ctx: &PanelCtx,
-    name: &str,
-    color: Vec4,
+    name: impl Widget<CommandMessages> + 'static,
+    swatch: Vec4,
+    bar: Vec4,
     out: &mut Section,
 ) -> (Rc<Cell<f32>>, Rc<Cell<f32>>) {
     let solid = Rc::new(Cell::new(0.0));
     let striped = Rc::new(Cell::new(0.0));
     let swatch = Container::<CommandMessages>::new(vec![])
-        .background_color(color)
+        .background_color(swatch)
         .fixed_size(vec2(10.0, 10.0));
     out.push(
         container![
-            container![swatch, key_label(name, ctx.app)]
+            container![swatch, name]
                 .flow(Flow::Horizontal)
                 .cross_align(Align::Center)
                 .padding(vec2(0.0, 0.0))
-                .gap(6.0),
-            LegendBar::new(color, solid.clone(), striped.clone(), vec2(140.0, 8.0)),
+                .gap(2.0),
+            LegendBar::new(bar, solid.clone(), striped.clone(), vec2(140.0, 8.0)),
         ]
         .flow(Flow::Horizontal)
         .justify(Justify::SpaceBetween)
@@ -150,6 +172,23 @@ fn legend_row(
         .padding(vec2(0.0, 0.0)),
     );
     (solid, striped)
+}
+
+fn isolate_button(ctx: &PanelCtx, geome: Geome) -> Button<CommandMessages> {
+    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
+    let look = if ctx.geology.isolated == Some(geome) {
+        ButtonLook::accented(&STYLE)
+    } else {
+        ButtonLook::ghost(&STYLE)
+    };
+    Button::fit(geome.name(), font, &ctx.app.renderer, vec2(4.0, 1.0))
+        .look(look)
+        .on_click(CommandMessages::Isolate { geome })
+}
+
+/// Makes the name of a legend row that a player cannot click, in line with the names that a player can click
+fn plain_name(ctx: &PanelCtx, name: &str) -> Container<CommandMessages> {
+    container![key_label(name, ctx.app)].padding(vec2(4.0, 1.0))
 }
 
 /// Gives a panel color from the bytes of an overlay color

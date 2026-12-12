@@ -14,7 +14,11 @@ use hecs::{Entity, World};
 use nalgebra_glm::{vec3, vec4, DVec3, Mat4, Vec3};
 
 use crate::{
-    render::{camera::CameraRig, geology::GeologyOverlay, starbox::Starbox},
+    render::{
+        camera::CameraRig,
+        geology::{GeologyOverlay, GeologyTarget},
+        starbox::Starbox,
+    },
     sim::{
         bodies::{Body, Category, SurfaceTile, TileClass},
         classifier::Knowledge,
@@ -83,7 +87,7 @@ impl SceneRenderer {
         }
     }
 
-    pub fn sync_geology(&mut self, world: &World, target: Option<(Entity, Layer)>, app: &App) {
+    pub fn sync_geology(&mut self, world: &World, target: Option<GeologyTarget>, app: &App) {
         self.geology.sync(world, target, &app.renderer);
     }
 }

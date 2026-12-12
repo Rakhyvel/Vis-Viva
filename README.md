@@ -178,7 +178,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - Overlays on the globe. Stripes show what is left, solid shows what is known, no paint shows what is unmapped. No tile inspector, no numbers
     - [x] stripe shader on the selected body, one layer at a time, a palette per layer
     - [x] Geology section in the body panel: layer tabs, composition legend with bars that sum the paint on the globe
-    - [ ] click a legend entry to isolate that geome
+    - [x] click a legend entry to isolate that geome
     - [ ] survey mode: settled, more passes, different sensor, unmapped, with the craft's ground track
     - [ ] spectral view on the sensor card (later)
   - [ ] More sensors, each one splitting a lookalike pair the others can't

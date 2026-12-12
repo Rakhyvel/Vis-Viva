@@ -21,7 +21,7 @@ use crate::{
     sim::{
         bodies::Body,
         docking::PortHost,
-        geomes::Layer,
+        geomes::{Geome, Layer},
         hierarchy::{ancestor_chain, Named},
         industry::Factory,
         life_support::Station,
@@ -45,6 +45,7 @@ pub enum CommandMessages {
     ToggleSensor { sensor_entity: Entity },
     ToggleGeology,
     ShowLayer { layer: Layer },
+    Isolate { geome: Geome },
     CancelCommand { craft: Entity },
     Undock { entity: Entity },
     SelectEntity { entity: Entity },

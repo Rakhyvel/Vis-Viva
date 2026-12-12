@@ -22,9 +22,30 @@ const MAX_STRIPES: usize = 4;
 pub const OTHER: [u8; 3] = [0x76, 0x76, 0x76];
 /// The colors for a hidden layer the sensor can't see
 pub const HIDDEN: [[u8; 3]; 2] = [[0x44, 0x44, 0x44], [0x1a, 0x1a, 0x1a]];
+/// The color of the stripes of geomes other than the isolated one
+pub const FADED: [u8; 3] = [0x2a, 0x2a, 0x2a];
 
 /// The texture unit for the stripes
 const STRIPE_UNIT: u32 = 2;
+
+/// What the overlay shows on one body
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GeologyTarget {
+    pub body: Entity,
+    pub layer: Layer,
+    /// The one geome that keeps its color, or None to color every geome
+    pub isolated: Option<Geome>,
+}
+
+/// Get the color of a stripe of `geome`, where no geome means the share of the geomes that get no stripe
+fn stripe_color(geome: Option<Geome>, isolated: Option<Geome>) -> [u8; 3] {
+    match (geome, isolated) {
+        // The unnamed share might hold the isolated geome, so it doesn't fade
+        (None, _) => OTHER,
+        (Some(g), Some(i)) if g != i => FADED,
+        (Some(g), _) => overlay_color(g),
+    }
+}
 
 /// Get the overlay color of `geome`
 pub fn overlay_color(geome: Geome) -> [u8; 3] {
@@ -52,7 +73,7 @@ pub fn overlay_color(geome: Geome) -> [u8; 3] {
 }
 
 /// Get the stripe texels of every tile, with one row for each stripe and the width of the stripe in alpha
-fn stripe_texels(knowledge: &[Knowledge]) -> Vec<u8> {
+fn stripe_texels(knowledge: &[Knowledge], isolated: Option<Geome>) -> Vec<u8> {
     let tiles = knowledge.len();
     let mut bytes = vec![0; tiles * MAX_STRIPES * 4];
     for (tile, layer) in knowledge.iter().enumerate() {
@@ -61,7 +82,7 @@ fn stripe_texels(knowledge: &[Knowledge]) -> Vec<u8> {
             Knowledge::Hidden => HIDDEN.iter().map(|&color| (color, 0.5)).collect(),
             Knowledge::Stripes(stripes) => stripes
                 .iter()
-                .map(|stripe| (stripe.geome.map_or(OTHER, overlay_color), stripe.width))
+                .map(|stripe| (stripe_color(stripe.geome, isolated), stripe.width))
                 .collect(),
         };
         for (row, (color, width)) in stripes.into_iter().enumerate() {
@@ -111,14 +132,14 @@ impl GeologyOverlay {
     }
 
     /// Re-paint the stripes texture
-    pub fn sync(
-        &mut self,
-        world: &World,
-        target: Option<(Entity, Layer)>,
-        renderer: &RenderContext,
-    ) {
-        self.body = target.map(|(body, _)| body);
-        let Some((body, layer)) = target else {
+    pub fn sync(&mut self, world: &World, target: Option<GeologyTarget>, renderer: &RenderContext) {
+        self.body = target.map(|target| target.body);
+        let Some(GeologyTarget {
+            body,
+            layer,
+            isolated,
+        }) = target
+        else {
             return;
         };
         let known = world
@@ -129,7 +150,7 @@ impl GeologyOverlay {
             self.texture,
             tiles.len() as u32,
             MAX_STRIPES as u32,
-            &stripe_texels(&tiles),
+            &stripe_texels(&tiles, isolated),
         );
         self.period = stripe_period(tiles.len());
     }
@@ -178,7 +199,7 @@ mod tests {
                 },
             ]),
         ];
-        let bytes = stripe_texels(&knowledge);
+        let bytes = stripe_texels(&knowledge, None);
         assert_eq!(texel(&bytes, 2, 0, 0)[3], 0);
         let [r, g, b, a] = texel(&bytes, 2, 1, 0);
         assert_eq!(([r, g, b], a), (overlay_color(mafic), 191));
@@ -188,7 +209,7 @@ mod tests {
 
     #[test]
     fn a_hidden_layer_is_a_hatch_of_two_greys() {
-        let bytes = stripe_texels(&[Knowledge::Hidden]);
+        let bytes = stripe_texels(&[Knowledge::Hidden], None);
         assert_eq!(texel(&bytes, 1, 0, 0)[..3], HIDDEN[0]);
         assert_eq!(texel(&bytes, 1, 0, 1)[..3], HIDDEN[1]);
     }
@@ -210,5 +231,29 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn isolating_a_geome_fades_the_other_named_stripes_but_not_the_unnamed_share() {
+        let mafic = Geome::Crust(CrustGeome::Mafic);
+        let basaltic = Geome::Crust(CrustGeome::Basaltic);
+        let knowledge = [Knowledge::Stripes(vec![
+            Stripe {
+                geome: Some(mafic),
+                width: 0.5,
+            },
+            Stripe {
+                geome: Some(basaltic),
+                width: 0.25,
+            },
+            Stripe {
+                geome: None,
+                width: 0.25,
+            },
+        ])];
+        let bytes = stripe_texels(&knowledge, Some(basaltic));
+        assert_eq!(texel(&bytes, 1, 0, 0)[..3], FADED);
+        assert_eq!(texel(&bytes, 1, 0, 1)[..3], overlay_color(basaltic));
+        assert_eq!(texel(&bytes, 1, 0, 2)[..3], OTHER);
     }
 }

@@ -27,6 +27,7 @@ use crate::{
     render::{
         assets::load_assets,
         camera::{focus_point, CameraRig},
+        geology::GeologyTarget,
         orbit_lines::{redraw_orbit, replace_line_path, spawn_body_orbit_line, style_orbit_lines},
         picking::Picker,
         scene::{attach_body_model, attach_craft_model, SceneRenderer},
@@ -35,7 +36,7 @@ use crate::{
     sim::{
         bodies::{Body, TileMap},
         docking::PortHost,
-        geomes::Layer,
+        geomes::{Geome, Layer},
         hierarchy::{Named, ParentBody},
         life_support::Station,
         parts::PartRegistry,
@@ -55,7 +56,7 @@ pub struct Gameplay {
 
     footer: Footer,
     gui: Anchor<CommandMessages>,
-    gui_built_for: Option<(Entity, u32, u64, u64, Layer)>,
+    gui_built_for: Option<(Entity, u32, u64, u64, (Layer, Option<Geome>))>, // TODO: This isn't good
     gui_bindings: Vec<Binding>,
     fabricator_ui: FabricatorUi,
     maneuver_ui: ManeuverModal,
@@ -111,7 +112,9 @@ impl Scene for Gameplay {
                 if !matches!(
                     msg,
                     // these messages don't pause
-                    CommandMessages::ToggleGeology | CommandMessages::ShowLayer { .. }
+                    CommandMessages::ToggleGeology
+                        | CommandMessages::ShowLayer { .. }
+                        | CommandMessages::Isolate { .. }
                 ) {
                     self.sim.pause();
                 }
@@ -150,6 +153,14 @@ impl Scene for Gameplay {
                     }
                     CommandMessages::ShowLayer { layer } => {
                         self.geology.layer = layer;
+                        // An isolated geome belongs to the layer that it came from
+                        self.geology.isolated = None;
+                        self.geology.shown.set(true);
+                    }
+                    CommandMessages::Isolate { geome } => {
+                        // A second click on the isolated geome shows every geome again
+                        self.geology.isolated =
+                            (self.geology.isolated != Some(geome)).then_some(geome);
                         self.geology.shown.set(true);
                     }
                     CommandMessages::Undock { entity } => {
@@ -220,7 +231,11 @@ impl Scene for Gameplay {
         let target = self
             .tiled_body()
             .filter(|_| self.geology.shown.get())
-            .map(|body| (body, self.geology.layer));
+            .map(|body| GeologyTarget {
+                body,
+                layer: self.geology.layer,
+                isolated: self.geology.isolated,
+            });
         self.scene.sync_geology(self.sim.world(), target, app);
 
         let marks = timeline::build_marks(&self.sim);
@@ -326,7 +341,7 @@ impl Gameplay {
         }
     }
 
-    fn gui_structure_key(&self) -> Option<(Entity, u32, u64, u64, Layer)> {
+    fn gui_structure_key(&self) -> Option<(Entity, u32, u64, u64, (Layer, Option<Geome>))> {
         let sel = self.selection.selected_entity()?;
         let gen = self
             .sim
@@ -340,7 +355,7 @@ impl Gameplay {
             gen,
             self.sim.events().version(),
             panel_structure_bits(self.sim.world()),
-            self.geology.layer,
+            self.geology.layout_key(),
         ))
     }
 
