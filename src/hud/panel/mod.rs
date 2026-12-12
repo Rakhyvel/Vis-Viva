@@ -12,12 +12,16 @@ use nalgebra_glm::{vec2, Vec2};
 use crate::{
     astro::epoch::EphemerisTime,
     hud::{
-        panel::{body::body_selection, craft::craft_selection, modules::module_list},
+        panel::{
+            body::body_selection, craft::craft_selection, geology::GeologyView,
+            modules::module_list,
+        },
         Binding, Section,
     },
     sim::{
         bodies::Body,
         docking::PortHost,
+        geomes::Layer,
         hierarchy::{ancestor_chain, Named},
         industry::Factory,
         life_support::Station,
@@ -28,6 +32,7 @@ use crate::{
 
 mod body;
 mod craft;
+pub mod geology;
 mod modules;
 
 #[derive(Clone)]
@@ -38,6 +43,8 @@ pub enum CommandMessages {
     ToggleElectrolyzer { electrolyzer_entity: Entity },
     ToggleMiner { miner_entity: Entity },
     ToggleSensor { sensor_entity: Entity },
+    ToggleGeology,
+    ShowLayer { layer: Layer },
     CancelCommand { craft: Entity },
     Undock { entity: Entity },
     SelectEntity { entity: Entity },
@@ -51,6 +58,7 @@ pub struct PanelCtx<'a> {
     pub world: &'a World,
     pub parts: &'a PartRegistry,
     pub now: EphemerisTime,
+    pub geology: &'a GeologyView,
 }
 
 pub fn build(

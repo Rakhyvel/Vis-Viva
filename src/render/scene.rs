@@ -14,10 +14,11 @@ use hecs::{Entity, World};
 use nalgebra_glm::{vec3, vec4, DVec3, Mat4, Vec3};
 
 use crate::{
-    render::{camera::CameraRig, starbox::Starbox},
+    render::{camera::CameraRig, geology::GeologyOverlay, starbox::Starbox},
     sim::{
         bodies::{Body, Category, SurfaceTile, TileClass},
-        geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
+        classifier::Knowledge,
+        geomes::{CrustGeome, GeomeStack, Layer, SurfaceGeome, TrueGeomes},
         world_position::WorldPosition,
     },
 };
@@ -27,6 +28,7 @@ pub struct SceneRenderer {
     light: DirectionalLight,
     models: ModelSet<Entity>,
     starbox: Starbox,
+    geology: GeologyOverlay,
 }
 
 /// Marks an entity that has a model in the `ModelSet`
@@ -42,6 +44,7 @@ impl SceneRenderer {
             light: DirectionalLight::new(vec3(0.0, 0.0, 1.0), 2048)?,
             models,
             starbox: Starbox::new(renderer, 9000, vec3(1.0, 2.0, 4.0), 0.4)?,
+            geology: GeologyOverlay::new(renderer)?,
         })
     }
 
@@ -63,6 +66,9 @@ impl SceneRenderer {
         self.starbox.draw(&app.renderer);
         draw_dots(world, rig, app);
         self.models.draw(&app.renderer);
+        if let Some(model) = self.geology.body().and_then(|body| self.models.get(body)) {
+            self.geology.draw(&app.renderer, model);
+        }
         draw_line_paths(world, rig.origin(), app);
     }
 
@@ -75,6 +81,10 @@ impl SceneRenderer {
             self.models
                 .set_transform(entity, origin.transform(world_pos.pos, scale));
         }
+    }
+
+    pub fn sync_geology(&mut self, body: Option<Entity>, tiles: &[Knowledge], app: &App) {
+        self.geology.sync(body, tiles, &app.renderer);
     }
 }
 

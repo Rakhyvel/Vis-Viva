@@ -9,7 +9,7 @@ use crate::{
     },
     hud::{
         header_label,
-        panel::{CommandMessages, PanelCtx},
+        panel::{geology::geology_section, CommandMessages, PanelCtx},
         stat_row, Section,
     },
     sim::{
@@ -95,6 +95,11 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         }
     }));
     out.widgets = widgets;
+
+    if body.tile_class().is_some() {
+        out.push(Rule::horizontal(WIDTH));
+        out.merge(geology_section(ctx));
+    }
 
     let children: Vec<Entity> = ctx
         .world

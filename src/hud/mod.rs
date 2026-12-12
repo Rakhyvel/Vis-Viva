@@ -15,6 +15,7 @@ pub mod fabricator;
 pub mod footer;
 pub mod format;
 pub mod game_over;
+pub mod legend_bar;
 pub mod maneuver;
 pub mod panel;
 pub mod porkchop_picker;

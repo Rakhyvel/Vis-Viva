@@ -19,7 +19,7 @@ use crate::{
         footer::{Footer, FooterView, TurnMessages},
         game_over::GameOverUi,
         maneuver::ManeuverModal,
-        panel::{self, panel_structure_bits, CommandMessages, PanelCtx},
+        panel::{self, geology::GeologyView, panel_structure_bits, CommandMessages, PanelCtx},
         timeline::{self},
         transfer::{TransferResult, TransferUi},
         Binding,
@@ -33,8 +33,9 @@ use crate::{
     },
     scenes::selection::SelectionState,
     sim::{
-        bodies::Body,
+        bodies::{Body, TileMap},
         docking::PortHost,
+        geomes::Layer,
         hierarchy::{Named, ParentBody},
         life_support::Station,
         parts::PartRegistry,
@@ -54,13 +55,15 @@ pub struct Gameplay {
 
     footer: Footer,
     gui: Anchor<CommandMessages>,
-    gui_built_for: Option<(Entity, u32, u64, u64)>,
+    gui_built_for: Option<(Entity, u32, u64, u64, Layer)>,
     gui_bindings: Vec<Binding>,
     fabricator_ui: FabricatorUi,
     maneuver_ui: ManeuverModal,
     transfer_ui: TransferUi,
     game_over_ui: GameOverUi,
     emergency_banner: EmergencyBanner,
+
+    geology: GeologyView, // TODO: should the view really be all the way up here?
 
     /// Whether or not all crew are dead
     game_over: bool,
@@ -106,7 +109,13 @@ impl Scene for Gameplay {
         if !modal_open {
             // Handle all the messages from UI
             for msg in recv_msgs(app, &mut self.gui) {
-                self.sim.pause();
+                if !matches!(
+                    msg,
+                    // these messages don't pause
+                    CommandMessages::ToggleGeology | CommandMessages::ShowLayer { .. }
+                ) {
+                    self.sim.pause();
+                }
                 match msg {
                     CommandMessages::OpenFabricator { fabricator_entity } => {
                         self.fabricator_ui.show(
@@ -136,6 +145,13 @@ impl Scene for Gameplay {
                     }
                     CommandMessages::ToggleSensor { sensor_entity } => {
                         self.sim.toggle_sensor(sensor_entity);
+                    }
+                    CommandMessages::ToggleGeology => {
+                        self.geology.shown.set(!self.geology.shown.get());
+                    }
+                    CommandMessages::ShowLayer { layer } => {
+                        self.geology.layer = layer;
+                        self.geology.shown.set(true);
                     }
                     CommandMessages::Undock { entity } => {
                         self.sim.undock(entity);
@@ -202,6 +218,12 @@ impl Scene for Gameplay {
         );
 
         self.scene.sync_models(self.sim.world(), self.rig.origin());
+        let body = self.tiled_body();
+        self.geology
+            .sync(self.sim.world(), body, app.seconds as f64);
+        let shown = body.filter(|_| self.geology.shown.get());
+        self.scene
+            .sync_geology(shown, &self.geology.tiles.borrow(), app);
 
         let marks = timeline::build_marks(&self.sim);
         self.footer.set_marks(marks);
@@ -284,6 +306,8 @@ impl Gameplay {
             game_over_ui: GameOverUi::new(),
             emergency_banner: EmergencyBanner::new(),
 
+            geology: GeologyView::new(),
+
             game_over: false,
         };
 
@@ -304,7 +328,7 @@ impl Gameplay {
         }
     }
 
-    fn gui_structure_key(&self) -> Option<(Entity, u32, u64, u64)> {
+    fn gui_structure_key(&self) -> Option<(Entity, u32, u64, u64, Layer)> {
         let sel = self.selection.selected_entity()?;
         let gen = self
             .sim
@@ -318,6 +342,7 @@ impl Gameplay {
             gen,
             self.sim.events().version(),
             panel_structure_bits(self.sim.world()),
+            self.geology.layer,
         ))
     }
 
@@ -377,6 +402,16 @@ impl Gameplay {
         Some(body.body_radius)
     }
 
+    /// Get the selected entity if it is a body with tiles
+    fn tiled_body(&self) -> Option<Entity> {
+        let body = self.selection.selected_entity()?;
+        self.sim
+            .world()
+            .get::<&TileMap>(body)
+            .is_ok_and(|tiles| !tiles.tris.is_empty())
+            .then_some(body)
+    }
+
     fn sync_panel(&mut self, modal_open: bool, app: &App) {
         let now = self.sim.clock().now();
 
@@ -400,6 +435,7 @@ impl Gameplay {
                 world: self.sim.world(),
                 parts: self.sim.parts(),
                 now,
+                geology: &self.geology,
             };
             let (gui, bindings) =
                 panel::build(&ctx, self.selection.selected_entity(), self.footer.height());

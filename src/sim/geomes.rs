@@ -82,6 +82,47 @@ impl GeomeStack {
 
 pub struct TrueGeomes(pub Vec<GeomeStack>);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    Surface,
+    Crust,
+    Mantle,
+}
+
+/// Names one geome in one layer
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Geome {
+    Surface(Option<SurfaceGeome>),
+    Crust(CrustGeome),
+    Mantle(MantleGeome),
+}
+
+impl Layer {
+    /// Lists every layer, from the top down
+    pub const ALL: [Layer; 3] = [Layer::Surface, Layer::Crust, Layer::Mantle];
+
+    /// Gives the geome of this layer in `stack`
+    pub fn geome(self, stack: &GeomeStack) -> Geome {
+        match self {
+            Layer::Surface => Geome::Surface(stack.surface),
+            Layer::Crust => Geome::Crust(stack.crust),
+            Layer::Mantle => Geome::Mantle(stack.mantle),
+        }
+    }
+
+    /// List every geome of this layer
+    pub fn geomes(self) -> Vec<Geome> {
+        match self {
+            Layer::Surface => std::iter::once(None)
+                .chain(SurfaceGeome::ALL.map(Some))
+                .map(Geome::Surface)
+                .collect(),
+            Layer::Crust => CrustGeome::ALL.map(Geome::Crust).to_vec(),
+            Layer::Mantle => MantleGeome::ALL.map(Geome::Mantle).to_vec(),
+        }
+    }
+}
+
 const ICY: f64 = 0.05;
 const IRON_RICH: f64 = 0.1;
 const TIDALLY_HEATED: f64 = 0.6;

@@ -1,6 +1,9 @@
 use crate::{
     astro::{epoch::EphemerisTime, units::SECONDS_PER_DAY},
-    sim::resources::Resource,
+    sim::{
+        geomes::{CrustGeome, Geome, Layer, MantleGeome, SurfaceGeome},
+        resources::Resource,
+    },
 };
 
 impl Resource {
@@ -54,6 +57,35 @@ pub fn countdown(t: EphemerisTime, now: EphemerisTime) -> String {
         "done".into()
     } else {
         format!("T- {}", (t - now).short_duration())
+    }
+}
+
+impl Layer {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Layer::Surface => "Surface",
+            Layer::Crust => "Crust",
+            Layer::Mantle => "Mantle",
+        }
+    }
+}
+
+impl Geome {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Geome::Surface(None) => "Bare crust",
+            Geome::Surface(Some(SurfaceGeome::WaterIce)) => "Frost",
+            Geome::Surface(Some(SurfaceGeome::Regolith)) => "Regolith",
+            Geome::Surface(Some(SurfaceGeome::ImpactEjecta)) => "Ejecta",
+            Geome::Crust(CrustGeome::Ice) => "Ice",
+            Geome::Crust(CrustGeome::Mafic) => "Mafic",
+            Geome::Crust(CrustGeome::Anorthositic) => "Anorthositic",
+            Geome::Crust(CrustGeome::Basaltic) => "Basaltic",
+            Geome::Crust(CrustGeome::Silicate) => "Silicate",
+            Geome::Mantle(MantleGeome::Rock) => "Rock",
+            Geome::Mantle(MantleGeome::Ocean) => "Ocean",
+            Geome::Mantle(MantleGeome::Iron) => "Iron",
+        }
     }
 }
 
