@@ -1,5 +1,6 @@
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     rc::Rc,
 };
 
@@ -123,7 +124,7 @@ impl Switch {
 fn switch_status(enabled: bool, watts: f32, factor: f32, idle: Option<&str>) -> (String, Vec4) {
     if !enabled {
         // A module that is off shows what it uses when it is on
-        (format::power(-watts), STYLE.text_disabled)
+        (format::power(-watts), STYLE.text_secondary)
     } else if let Some(reason) = idle {
         (reason.into(), STYLE.warning)
     } else if factor <= 0.0 {
@@ -171,26 +172,18 @@ fn switch_row(
 
 pub fn module_list(ctx: &PanelCtx, host: Entity) -> Section {
     let total = ctx.world.get::<&PortHost>(host).unwrap().ports;
-    let mut sections: Vec<(Group, Section)> = (0..total)
-        .filter_map(|i| module_section(ctx, host, i))
-        .collect();
-    sections.sort_by_key(|(group, _)| *group);
-    let (docking, others): (Vec<_>, Vec<_>) = sections
-        .into_iter()
-        .partition(|(group, _)| *group == Group::Docking);
+
+    let mut groups = BTreeMap::from([(Group::Docking, group_header(ctx, host, Group::Docking))]);
+    for (group, section) in (0..total).filter_map(|i| module_section(ctx, host, i)) {
+        groups
+            .entry(group)
+            .or_insert_with(|| group_header(ctx, host, group))
+            .merge(section.into_group());
+    }
 
     let mut out = Section::default();
-    let mut shown = None;
-    for (group, section) in others {
-        if shown != Some(group) {
-            out.merge(group_header(ctx, host, group));
-            shown = Some(group)
-        }
-        out.merge(section.into_group());
-    }
-    out.merge(docking_header(ctx, host));
-    for (_, section) in docking {
-        out.merge(section.into_group());
+    for (_, block) in groups {
+        out.merge(block.into_block());
     }
     out
 }
@@ -266,6 +259,9 @@ fn module_section(ctx: &PanelCtx, host: Entity, i: u32) -> Option<(Group, Sectio
 
 /// Make the header of a group, with a summary row for the groups that have one
 fn group_header(ctx: &PanelCtx, host: Entity, group: Group) -> Section {
+    if group == Group::Docking {
+        return docking_header(ctx, host);
+    }
     let mut out = Section::default();
     out.push(header_label(group.name(), ctx.app));
     match group {
@@ -451,11 +447,13 @@ fn fabricator_section(ctx: &PanelCtx, module: Entity) -> Section {
     let Some(job) = &factory.current_job else {
         out.push(row(
             key_label("Fabricator", ctx.app),
-            Button::fit("Build...", font, &ctx.app.renderer, vec2(8.0, 4.0))
-                .look(ButtonLook::accented(&STYLE))
-                .on_click(CommandMessages::OpenFabricator {
+            plain_button(
+                "Build...",
+                CommandMessages::OpenFabricator {
                     fabricator_entity: module,
-                }),
+                },
+                ctx.app,
+            ),
         ));
         return out;
     };
@@ -465,15 +463,13 @@ fn fabricator_section(ctx: &PanelCtx, module: Entity) -> Section {
     let progress = Rc::new(Cell::new(0.0));
     let countdown = Rc::new(RefCell::new(String::new()));
 
-    out.push(row(
-        key_label("Fabricator", ctx.app),
-        plain_button(
-            "Build...",
-            CommandMessages::OpenFabricator {
-                fabricator_entity: module,
-            },
-            ctx.app,
-        ),
+    out.push(switch_row(
+        "Fabricator",
+        &switch,
+        CommandMessages::ToggleFabricator {
+            fabricator_entity: module,
+        },
+        ctx,
     ));
     out.push(row(
         Label::new(part_name, font, &ctx.app.renderer),

@@ -19,17 +19,14 @@ use crate::{
         propulsion::Craft,
     },
 };
-
 pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
-    let mut out = Section::default();
     const WIDTH: f32 = 280.0;
-
     let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
 
     let body = ctx.world.get::<&Body>(selected).unwrap();
     let inventory = ctx.world.get::<&PartInventory>(selected).unwrap();
 
-    let mut widgets: Vec<Box<dyn Widget<CommandMessages>>> = vec![];
+    let mut out = Section::default();
 
     if let Ok(parent) = ctx.world.get::<&ParentBody>(selected) {
         let state = ctx.world.get::<&State>(selected).unwrap();
@@ -48,21 +45,24 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         let ecc = state.ecc(parent_body.mu);
         let inc = state.inclination();
 
-        let orbit_rows = [
+        let mut orbit = Section::default();
+        orbit.push(header_label("Orbit", ctx.app));
+        for (k, v) in [
             ("Apoapsis", apo.map_or("-".into(), dist)),
             ("Periapsis", dist(peri)),
             ("Eccentricity", format!("{:.3}", ecc)),
             ("Inclination", format!("{:.1} deg", inc.to_degrees())),
-        ];
-
-        widgets.extend(orbit_rows.iter().map(|(k, v)| {
-            Box::new(stat_row(k, v.to_string(), STYLE.text, WIDTH, ctx.app))
-                as Box<dyn Widget<CommandMessages>>
-        }));
-        widgets.push(Box::new(Rule::horizontal(WIDTH)));
+        ] {
+            orbit.push(stat_row(k, v, STYLE.text, WIDTH, ctx.app));
+        }
+        out.merge(orbit.into_block());
     }
 
-    let body_rows = [
+    // Know: name, radius, mass, density, orbital radius, rotation in hours
+    // Have to find: atmos press, temp, core mass fraction, magnetic field
+    let mut physical = Section::default();
+    physical.push(header_label("Body", ctx.app));
+    for (k, v) in [
         // TODO: Support earth symbol and exponents in apricot's font cache
         ("Radius", format!("{:.1} ER", body.body_radius)),
         ("Mass", format!("{:.3} EM", body.mass())),
@@ -73,32 +73,22 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         ("Temperature", String::from("-")),
         ("Core mass", String::from("-")),
         ("Magnetic field", String::from("-")),
-    ];
-
-    // Know: name, radius, mass, density, orbital radius, rotation in hours
-    // Have to find: atmos press, temp, core mass fraction, magnetic field
-    widgets.extend(body_rows.iter().map(|(k, v)| {
-        Box::new(stat_row(k, v.to_string(), STYLE.text, WIDTH, ctx.app))
-            as Box<dyn Widget<CommandMessages>>
-    }));
-
-    // Extend with inventory info
-    widgets.extend(inventory.parts.iter().filter_map(|(part_id, quantity)| {
+    ] {
+        physical.push(stat_row(k, v, STYLE.text, WIDTH, ctx.app));
+    }
+    for (part_id, quantity) in &inventory.parts {
         if *quantity > 0 {
-            Some(Box::new(Label::new(
+            physical.push(Label::new(
                 format!("{}: {}", part_id, quantity),
                 font,
                 &ctx.app.renderer,
-            )) as Box<dyn Widget<CommandMessages>>)
-        } else {
-            None
+            ));
         }
-    }));
-    out.widgets = widgets;
+    }
+    out.merge(physical.into_block());
 
     if body.tile_class().is_some() {
-        out.push(Rule::horizontal(WIDTH));
-        out.merge(geology_section(ctx, selected));
+        out.merge(geology_section(ctx, selected).into_block());
     }
 
     let children: Vec<Entity> = ctx
@@ -111,19 +101,15 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
 
     if !children.is_empty() {
         let has_parent = ctx.world.get::<&ParentBody>(selected).is_ok();
-        out.push(Rule::horizontal(WIDTH));
-        out.push(header_label(
+        let mut moons = Section::default();
+        moons.push(header_label(
             if has_parent { "Moons" } else { "Planets" },
             ctx.app,
         ));
-        out.widgets.extend(children.iter().filter_map(|e| {
-            let child_name = ctx.world.get::<&Named>(*e).ok()?;
-            Some(Box::new(
-                Button::fit(&child_name.name, font, &ctx.app.renderer, vec2(0.0, 0.0))
-                    .look(ButtonLook::link(&STYLE))
-                    .on_click(CommandMessages::SelectEntity { entity: *e }),
-            ) as Box<dyn Widget<CommandMessages>>)
-        }));
+        for &child in &children {
+            moons.push(entity_link(ctx, child));
+        }
+        out.merge(moons.into_block());
     }
 
     let craft: Vec<Entity> = ctx
@@ -135,17 +121,27 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         .collect(); // TODO: We don't have to collect just to check for is_emtpy, do we?
 
     if !craft.is_empty() {
-        out.push(Rule::horizontal(WIDTH));
-        out.push(header_label("Craft", ctx.app));
-        out.widgets.extend(craft.iter().filter_map(|e| {
-            let child_name = ctx.world.get::<&Named>(*e).ok()?;
-            Some(Box::new(
-                Button::fit(&child_name.name, font, &ctx.app.renderer, vec2(0.0, 0.0))
-                    .look(ButtonLook::link(&STYLE))
-                    .on_click(CommandMessages::SelectEntity { entity: *e }),
-            ) as Box<dyn Widget<CommandMessages>>)
-        }));
+        let mut list = Section::default();
+        list.push(header_label("Craft", ctx.app));
+        for &c in &craft {
+            list.push(entity_link(ctx, c));
+        }
+        out.merge(list.into_block());
     }
 
     out
+}
+
+/// Makes a link that selects an entity by its name
+fn entity_link(ctx: &PanelCtx, entity: Entity) -> Button<CommandMessages> {
+    let font = ctx.app.renderer.get_font_id_from_name("font").unwrap();
+    let name = ctx
+        .world
+        .get::<&Named>(entity)
+        .expect("bodies and crafts have names")
+        .name
+        .clone();
+    Button::fit(name, font, &ctx.app.renderer, vec2(0.0, 0.0))
+        .look(ButtonLook::link(&STYLE))
+        .on_click(CommandMessages::SelectEntity { entity })
 }

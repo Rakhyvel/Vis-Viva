@@ -93,9 +93,8 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
     if let Some((text, msg)) = primary_action(selected, docked, craft.command.is_none()) {
         out.push(primary_button(text, msg, ctx.app));
     }
-    out.push(Rule::horizontal(WIDTH));
 
-    out
+    out.into_block()
 }
 
 fn burn_card(ctx: &PanelCtx, burn: &ScheduledBurn) -> Section {

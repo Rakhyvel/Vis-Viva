@@ -27,6 +27,9 @@ pub mod transfer;
 
 pub struct Binding(Box<dyn Fn(&World, EphemerisTime)>);
 
+const ROW_GAP: f32 = 8.0;
+const BLOCK_GAP: f32 = 16.0;
+
 impl Binding {
     pub fn new(f: impl Fn(&World, EphemerisTime) + 'static) -> Self {
         Self(Box::new(f))
@@ -79,6 +82,16 @@ impl Section {
             bindings: self.bindings,
         }
     }
+
+    fn into_block(self) -> Section {
+        let block = Container::new(self.widgets)
+            .padding(vec2(0.0, 0.0))
+            .gap(ROW_GAP);
+        Section {
+            widgets: vec![Box::new(block)],
+            bindings: self.bindings,
+        }
+    }
 }
 
 /// Make a label that names a value
@@ -96,7 +109,7 @@ pub fn header_label(text: &str, app: &App) -> Label {
         .renderer
         .get_font_id_from_name("font-small-bold")
         .expect("font is loaded at app startup");
-    Label::new(text.to_uppercase(), font, &app.renderer).color(STYLE.text_secondary)
+    Label::new(text.to_uppercase(), font, &app.renderer).color(STYLE.text)
 }
 
 /// keepin it amish up in here

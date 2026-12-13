@@ -16,7 +16,7 @@ use crate::{
             body::body_selection, craft::craft_selection, geology::GeologyView,
             modules::module_list,
         },
-        Binding, Section,
+        Binding, Section, BLOCK_GAP,
     },
     sim::{
         bodies::Body,
@@ -89,7 +89,9 @@ pub fn build(
             divider,
             ScrollContainer::new(
                 Vec2::new(WIDTH, scroll_h),
-                Container::new(section.widgets).cross_align(Align::Start),
+                Container::new(section.widgets)
+                    .cross_align(Align::Start)
+                    .gap(BLOCK_GAP),
             ),
         ]
         .padding(vec2(0.0, 0.0))
