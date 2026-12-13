@@ -313,7 +313,7 @@ mod tests {
             category: Category::Dwarf,
             body_radius: 0.27,
             rotation_period_hours: 708.0,
-            rotation: 0.0,
+            rotation_0: 0.0,
             atmos_pressure: 1e-12,
             temperature: 270.0,
             core_mass_fraction: 0.05,

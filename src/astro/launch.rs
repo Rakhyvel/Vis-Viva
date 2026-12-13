@@ -1,4 +1,4 @@
-use nalgebra_glm::{vec3, zero, DVec3};
+use nalgebra_glm::{vec3, DVec3};
 
 use crate::astro::{
     epoch::EphemerisTime,
@@ -17,9 +17,10 @@ pub struct LaunchPlan {
 
 pub fn plan_launch(
     craft_pos: DVec3,
+    spin_rate: f64, // rad/y
     parent_state: &State,
     parent_body_radius: f64,
-    current_et: EphemerisTime,
+    launch_et: EphemerisTime,
     grandparent_mass: f64, // in earth masses
     parent_mass: f64,      // in earth masses
 ) -> Result<LaunchPlan, String> {
@@ -31,12 +32,12 @@ pub fn plan_launch(
     let target_apoapsis = (parent_body_radius + 300.0 / KM_PER_EARTH_RADIUS).min(parent_soi * 0.5);
 
     // First burn is with eastward, to get a good apoapsis
-    let launch_offset = current_et + EphemerisTime::from_secs(5.0); // so our event planner doesn't freak
     let (launch_burn, launch_dv) = launch_burn(
         craft_pos,
+        spin_rate,
         parent_body_radius,
         target_apoapsis,
-        launch_offset,
+        launch_et,
         mu,
     );
 
@@ -58,13 +59,14 @@ pub fn plan_launch(
 
 fn launch_burn(
     craft_pos: DVec3,
+    spin_rate: f64,
     body_radius: f64,
     target_apoapsis: f64,
     current_et: EphemerisTime,
     mu: f64,
 ) -> (State, f64) {
     let planet_axis: DVec3 = vec3(0.0, 0.0, 1.0);
-    let initial_v: DVec3 = zero(); // surface velocity, zero for now
+    let initial_v = spin_rate * planet_axis.cross(&craft_pos);
 
     let east = planet_axis.cross(&craft_pos).normalize(); // eastward at launch site
 
@@ -81,4 +83,19 @@ fn launch_burn(
         },
         launch_dv,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turning_body_gives_an_eastward_launch_a_head_start() {
+        let site = vec3(1.0, 0.0, 0.0);
+        let t = EphemerisTime::epoch();
+        let (still, still_dv) = launch_burn(site, 0.0, 1.0, 1.1, t, 1.0);
+        let (turning, turning_dv) = launch_burn(site, 0.1, 1.0, 1.1, t, 1.0);
+        assert!((still_dv - turning_dv - 0.1).abs() < 1e-12);
+        assert!((still.v - turning.v).norm() < 1e-12);
+    }
 }

@@ -1,10 +1,13 @@
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use apricot::geometry::{ray::Ray, tri::Tri};
 use hecs::Entity;
-use nalgebra_glm::{DVec3, Vec3};
+use nalgebra_glm::{rotate_z_vec3, DVec3, Vec3};
 
-use crate::astro::units::G;
+use crate::astro::{
+    epoch::EphemerisTime,
+    units::{G, HOURS_PER_YEAR, SECONDS_PER_HOUR},
+};
 
 ///! Celestial bodies
 #[derive(Debug, Clone, Copy)]
@@ -12,7 +15,7 @@ pub struct Body {
     pub category: Category,
     pub body_radius: f64, // In earth radii
     pub rotation_period_hours: f64,
-    pub rotation: f64,
+    pub rotation_0: f64,         // [rad]
     pub atmos_pressure: f64,     // In bar
     pub temperature: f64,        // In K
     pub core_mass_fraction: f64, // how much the core takes up the mass of the body
@@ -93,6 +96,36 @@ impl Body {
 
         let emitted = 1.0 + kept * (sunlight - 1.0);
         (self.temperature * emitted.powf(0.25)).max(COLDEST_SURFACE_K)
+    }
+
+    pub fn spin_at(&self, t: EphemerisTime) -> Spin {
+        assert!(self.rotation_period_hours > 0.0, "every body spins"); // flip the axis for retrograde orbit
+        let hours = (t - EphemerisTime::epoch()).as_secs() / SECONDS_PER_HOUR;
+        let turns = hours / self.rotation_period_hours;
+        Spin {
+            angle: (self.rotation_0 + TAU * turns.fract()).rem_euclid(TAU),
+        }
+    }
+
+    /// how fast the body turns, in radians per year
+    pub fn spin_rate(&self) -> f64 {
+        TAU * HOURS_PER_YEAR / self.rotation_period_hours
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spin {
+    /// The angle that the body has turned, in radians, below one full turn
+    pub angle: f64,
+}
+
+impl Spin {
+    pub fn to_space(&self, v: DVec3) -> DVec3 {
+        rotate_z_vec3(&v, self.angle)
+    }
+
+    pub fn to_body(&self, v: DVec3) -> DVec3 {
+        rotate_z_vec3(&v, -self.angle)
     }
 }
 
@@ -190,6 +223,10 @@ impl TileSets {
 
 #[cfg(test)]
 mod tests {
+    use nalgebra_glm::vec3;
+
+    use crate::astro::units::METERS_PER_SECOND_PER_EARTH_RADII_PER_YEAR;
+
     use super::*;
 
     fn body(atmos_pressure: f64, rotation_period_hours: f64, temperature: f64) -> Body {
@@ -197,7 +234,7 @@ mod tests {
             category: Category::EarthLike,
             body_radius: 1.0,
             rotation_period_hours,
-            rotation: 0.0,
+            rotation_0: 0.0,
             atmos_pressure,
             temperature,
             core_mass_fraction: 0.3,
@@ -285,5 +322,21 @@ mod tests {
             assert!(map.contains(i, center));
             assert!(!map.contains(i, -center));
         }
+    }
+
+    #[test]
+    fn a_body_turns_east_by_a_quarter_in_a_quarter_of_a_day() {
+        let earth = body(1.0, 24.0, 288.0);
+        let spin = earth.spin_at(EphemerisTime::epoch() + EphemerisTime::from_secs(6.0 * 3600.0));
+        let east = vec3(0.0, 1.0, 0.0);
+        assert!((spin.to_space(vec3(1.0, 0.0, 0.0)) - east).norm() < 1e-9);
+        assert!((spin.to_body(east) - vec3(1.0, 0.0, 0.0)).norm() < 1e-9);
+    }
+
+    #[test]
+    fn earths_equator_moves_at_about_465_meters_a_second() {
+        let earth = body(1.0, 24.0, 288.0);
+        let speed = earth.spin_rate() * METERS_PER_SECOND_PER_EARTH_RADII_PER_YEAR;
+        assert!((460.0..470.0).contains(&speed));
     }
 }

@@ -905,6 +905,7 @@ impl ManeuverModal {
                 let plan = plan_landing(
                     init_state.as_ref().ok()?,
                     target_body.body_radius,
+                    target_body.spin_rate(),
                     current_et,
                     target_body.mu,
                 )
@@ -917,11 +918,14 @@ impl ManeuverModal {
                 let grandparent = world.get::<&ParentBody>(parent).unwrap();
                 let grandparent_body = world.get::<&Body>(grandparent.id).unwrap();
 
+                let launch_et = current_et + EphemerisTime::from_secs(5.0); // so the event planner doesnt freak
+
                 let plan = plan_launch(
-                    landed.offset,
+                    parent_body.spin_at(launch_et).to_space(landed.offset),
+                    parent_body.spin_rate(),
                     &parent_state,
                     parent_body.body_radius,
-                    current_et,
+                    launch_et,
                     grandparent_body.mass(),
                     parent_body.mass(),
                 )

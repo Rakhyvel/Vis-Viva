@@ -9,7 +9,11 @@ use apricot::{
 use hecs::{Entity, World};
 use nalgebra_glm::{vec3, vec4, DVec3, Vec2};
 
-use crate::sim::{bodies::SurfaceTile, hierarchy::ParentBody, world_position::WorldPosition};
+use crate::sim::{
+    bodies::SurfaceTile,
+    hierarchy::{Landed, ParentBody},
+    world_position::WorldPosition,
+};
 
 pub struct CameraRig {
     /// Lower precision camera to delegate to
@@ -134,25 +138,26 @@ impl CameraRig {
 }
 
 pub fn focus_point(world: &World, selected: Option<Entity>) -> Option<DVec3> {
-    let Some(selected_entity) = selected else {
-        return None;
-    };
+    let focus = camera_target(world, selected?);
+    world
+        .get::<&WorldPosition>(focus)
+        .ok()
+        .map(|world_pos| world_pos.pos)
+}
 
-    // Buildings keep the camera centered on their planet, not on themselves
-    let focus = if world.get::<&SurfaceTile>(selected_entity).is_ok() {
+pub fn camera_target(world: &World, selected: Entity) -> Entity {
+    // landed things keep the camera on the planet, so it doesn't swing wildly as the planet turns
+    // TODO: OR! parent body rotating reference frame camera!
+    let on_ground =
+        world.get::<&SurfaceTile>(selected).is_ok() || world.get::<&Landed>(selected).is_ok();
+    if on_ground {
         world
-            .get::<&ParentBody>(selected_entity)
-            .map(|p| p.id)
-            .unwrap_or(selected_entity)
+            .get::<&ParentBody>(selected)
+            .expect("things on the ground have a parent body")
+            .id
     } else {
-        selected_entity
-    };
-
-    if let Ok(world_pos) = world.get::<&WorldPosition>(focus) {
-        return Some(world_pos.pos);
+        selected
     }
-
-    None
 }
 
 /// Cubic easing out function for animations

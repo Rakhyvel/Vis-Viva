@@ -170,11 +170,12 @@ pub fn apply(world: &mut World, now: EphemerisTime, event: Event, effects: &mut 
             let (offset, tile) = {
                 let craft_state = world.get::<&State>(craft).unwrap();
                 let parent_id = world.get::<&ParentBody>(craft).unwrap().id;
-                let parent_body_mu = world.get::<&Body>(parent_id).unwrap().mu;
-                let offset = craft_state
-                    .propagate(now, parent_body_mu)
+                let parent_body = world.get::<&Body>(parent_id).unwrap();
+                let in_space = craft_state
+                    .propagate(now, parent_body.mu)
                     .expect("orbit should propagate")
                     .r;
+                let offset = parent_body.spin_at(now).to_body(in_space);
                 let tile = world
                     .get::<&TileMap>(parent_id)
                     .expect("you have a tile map it came free with your frickin Body component")

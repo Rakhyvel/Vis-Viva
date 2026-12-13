@@ -26,7 +26,7 @@ use crate::{
     },
     render::{
         assets::load_assets,
-        camera::{focus_point, CameraRig},
+        camera::{camera_target, focus_point, CameraRig},
         geology::GeologyTarget,
         orbit_lines::{redraw_orbit, replace_line_path, spawn_body_orbit_line, style_orbit_lines},
         picking::Picker,
@@ -409,7 +409,7 @@ impl Gameplay {
     }
 
     fn selected_body_radius(&self) -> Option<f64> {
-        let entity = self.selection.selected_entity()?;
+        let entity = camera_target(self.sim.world(), self.selection.selected_entity()?);
         let mut q = self.sim.world().query_one::<&Body>(entity).ok()?;
         let body = q.get()?;
         Some(body.body_radius)

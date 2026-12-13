@@ -20,7 +20,7 @@ use crate::{
         starbox::Starbox,
     },
     sim::{
-        bodies::{Body, Category, SurfaceTile, TileClass},
+        bodies::{Body, Category, Spin, SurfaceTile, TileClass},
         geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
         world_position::WorldPosition,
     },
@@ -81,8 +81,13 @@ impl SceneRenderer {
             world.query::<(&WorldPosition, &SceneObject)>().iter()
         {
             let scale = nalgebra_glm::scaling(&Vec3::repeat(scene_obj.scale));
+
+            let turn = world.get::<&Spin>(entity).map_or(Mat4::identity(), |spin| {
+                nalgebra_glm::rotation(spin.angle as f32, &Vec3::z())
+            });
+
             self.models
-                .set_transform(entity, origin.transform(world_pos.pos, scale));
+                .set_transform(entity, origin.transform(world_pos.pos, turn * scale));
         }
     }
 

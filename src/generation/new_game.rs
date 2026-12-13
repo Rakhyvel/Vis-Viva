@@ -40,8 +40,8 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
         Body {
             category: Category::Star,
             body_radius: 110.0,
-            rotation_period_hours: 0.0,
-            rotation: 0.0,
+            rotation_period_hours: 25.38 * 24.0,
+            rotation_0: 0.0,
             atmos_pressure: 1000000.0,
             temperature: 5778.0,
             core_mass_fraction: 0.0,
@@ -271,6 +271,7 @@ fn spawn_body(
     tile_sets: &TileSets,
     rng: &mut impl Rng,
 ) -> Entity {
+    let spin = body.spin_at(EphemerisTime::epoch());
     let tiles = body
         .tile_class()
         .map(|class| tile_sets.for_class(class).clone())
@@ -286,6 +287,7 @@ fn spawn_body(
         named,
         state,
         body,
+        spin,
         PartInventory {
             parts: HashMap::new(),
         },

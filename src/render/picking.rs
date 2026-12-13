@@ -8,15 +8,15 @@ use apricot::{
     },
 };
 use hecs::{Entity, World};
-use nalgebra_glm::{vec2, vec4, Mat4, Vec2, Vec3};
+use nalgebra_glm::{rotate_z_vec3, vec2, vec4, Mat4, Vec2, Vec3};
 
 use crate::{
     render::{
-        camera::CameraRig,
+        camera::{camera_target, CameraRig},
         scene::{is_occluded, SceneObject},
     },
     sim::{
-        bodies::{Body, SurfaceTile, TileMap},
+        bodies::{Body, Spin, SurfaceTile, TileMap},
         hierarchy::{Landed, Named, ParentBody},
         propulsion::Craft,
         world_position::WorldPosition,
@@ -77,7 +77,9 @@ impl Picker {
 
         // A selected craft sits dead center once the camera finishes swooshing to it
         if let Some(entity) = selected {
-            if !rig.is_animating(app.seconds as f64) && world.get::<&Craft>(entity).is_ok() {
+            let centered =
+                world.get::<&Craft>(entity).is_ok() && camera_target(world, entity) == entity;
+            if !rig.is_animating(app.seconds as f64) && centered {
                 let center = vec2(app.window_size.x as f32, app.window_size.y as f32) * 0.5;
                 draw_reticle(reticle, center, app);
             }
@@ -196,9 +198,9 @@ impl Picker {
         };
 
         let mut q = world
-            .query_one::<(&Body, &WorldPosition, &TileMap)>(body_entity)
+            .query_one::<(&Body, &WorldPosition, &TileMap, &Spin)>(body_entity)
             .ok()?;
-        let (body, pos, tile_map) = q.get()?;
+        let (body, pos, tile_map, spin) = q.get()?;
         if body.gaseous() {
             return None; // gas giants don't have tiles
         }
@@ -214,7 +216,11 @@ impl Picker {
 
         // Nearest tile the ray hits, in the body's unit-sphere space
         let r = body.body_radius as f32 * 1.002;
-        let local_ray = Ray::new((mouse_ray.origin() - center) / r, mouse_ray.dir());
+        let back = -spin.angle as f32;
+        let local_ray = Ray::new(
+            rotate_z_vec3(&((mouse_ray.origin() - center) / r), back),
+            rotate_z_vec3(&mouse_ray.dir(), back),
+        );
         let (index, _) = tile_map
             .tris
             .iter()
@@ -260,20 +266,24 @@ impl Picker {
             .flatten()
         {
             let body_pos = world.get::<&WorldPosition>(*body).unwrap().pos;
+            let spin = *world.get::<&Spin>(*body).expect("every body has a spin");
             let to_body = body_pos - rig.world_pos();
             let d = to_body.norm();
             let r = world.get::<&Body>(*body).unwrap().body_radius;
-            let tile_dir = world
-                .get::<&TileMap>(*body)
-                .unwrap()
-                .tile_offset(*index as u32, 1.0);
+            let tile_dir = spin.to_space(
+                world
+                    .get::<&TileMap>(*body)
+                    .unwrap()
+                    .tile_offset(*index as u32, 1.0),
+            );
 
             if tile_dir.dot(&(-to_body / d)) <= r / d {
                 continue; // tile faces away from the camera, punish it for its insolence
             }
 
+            let turn = nalgebra_glm::rotation(spin.angle as f32, &Vec3::z());
             app.renderer
-                .draw_line_path(outline, rig.origin().transform(body_pos, Mat4::identity()));
+                .draw_line_path(outline, rig.origin().transform(body_pos, turn));
         }
     }
 }

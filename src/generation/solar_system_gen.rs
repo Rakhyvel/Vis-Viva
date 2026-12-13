@@ -259,7 +259,7 @@ fn generate_planet(
         category,
         body_radius,
         rotation_period_hours,
-        rotation: 0.0,
+        rotation_0: rng.gen_range(0.0..2.0 * PI),
         temperature,
         atmos_pressure,
         core_mass_fraction,

@@ -204,7 +204,15 @@ pub fn sensor_pixels(
         -body_pos.normalize()
     };
 
-    let pixels = sensor.look(pos, orbit_up(&state), sun, body.body_radius, &tiles, n);
+    let spin = body.spin_at(t);
+    let pixels = sensor.look(
+        spin.to_body(pos),
+        spin.to_body(orbit_up(&state)),
+        spin.to_body(sun),
+        body.body_radius,
+        &tiles,
+        n,
+    );
     Some((parent, pixels))
 }
 
@@ -447,7 +455,7 @@ mod tests {
             category: Category::Dwarf,
             body_radius: 1.0,
             rotation_period_hours: 24.0,
-            rotation: 0.0,
+            rotation_0: 0.0,
             atmos_pressure: 0.0,
             temperature: 100.0,
             core_mass_fraction: 0.3,
@@ -747,6 +755,22 @@ mod tests {
         assert_eq!(
             pixel_brightness(&world, body, &pixels),
             vec![None, Some(0.0), Some(normal_albedo(w))]
+        );
+    }
+
+    #[test]
+    fn the_ground_turns_under_the_sensor() {
+        let (world, _, _) = orbiting(0.0);
+        let module = world.query::<&Sensor>().iter().next().unwrap().0;
+        let middle_tile = |t| match sensor_pixels(&world, module, t, N).unwrap().1[8 * N + 8] {
+            Pixel::Body { tile, .. } => tile,
+            other => panic!("expected the body, got {other:?}"),
+        };
+        let t0 = EphemerisTime::epoch();
+        // The craft moves too little in a quarter of a day to see a new tile by itself
+        assert_ne!(
+            middle_tile(t0),
+            middle_tile(t0 + EphemerisTime::from_secs(6.0 * 3600.0))
         );
     }
 }

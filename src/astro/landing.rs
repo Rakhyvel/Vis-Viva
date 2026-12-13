@@ -1,4 +1,4 @@
-use nalgebra_glm::{zero, DVec3};
+use nalgebra_glm::{vec3, DVec3};
 
 use crate::astro::{
     epoch::EphemerisTime,
@@ -18,6 +18,7 @@ pub struct LandingPlan {
 pub fn plan_landing(
     craft_state: &State,
     body_radius: f64,
+    spin_rate: f64,
     current_et: EphemerisTime,
     mu: f64,
 ) -> Result<LandingPlan, String> {
@@ -31,7 +32,7 @@ pub fn plan_landing(
         deorbit_burn.t + EphemerisTime::from_secs(60.0),
         mu,
     )?;
-    let (landing_burn, landing_dv) = landing_burn(&peri_state);
+    let (landing_burn, landing_dv) = landing_burn(&peri_state, spin_rate);
 
     Ok(LandingPlan {
         deorbit_burn,
@@ -61,9 +62,8 @@ pub fn deorbit_burn(craft_apoapsis: &State, body_radius: f64, mu: f64) -> (State
     )
 }
 
-pub fn landing_burn(peri_state: &State) -> (State, f64) {
-    let surface_velocity: DVec3 = zero(); // TODO: Update when planets rotate
-                                          // surface_velocity = omega.cross(&peri_state.r)
+pub fn landing_burn(peri_state: &State, spin_rate: f64) -> (State, f64) {
+    let surface_velocity: DVec3 = spin_rate * vec3(0.0, 0.0, 1.0).cross(&peri_state.r);
     let cancel_velocity: DVec3 = surface_velocity - peri_state.v;
     let dv = cancel_velocity.norm();
 
@@ -75,4 +75,21 @@ pub fn landing_burn(peri_state: &State) -> (State, f64) {
         },
         dv,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_landing_craft_ends_up_moving_with_the_ground() {
+        let peri = State {
+            r: vec3(1.0, 0.0, 0.0),
+            v: vec3(0.0, 1.2, 0.0),
+            t: EphemerisTime::epoch(),
+        };
+        let (landed, dv) = landing_burn(&peri, 0.5);
+        assert!((landed.v - vec3(0.0, 0.5, 0.0)).norm() < 1e-12);
+        assert!((dv - 0.7).abs() < 1e-12);
+    }
 }

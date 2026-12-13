@@ -8,7 +8,7 @@ use crate::{
         clock::Clock,
         docking::{Docking, PortHost},
         events::EventQueue,
-        hierarchy::{docked_position_system, landed_system, orbit_system},
+        hierarchy::{docked_position_system, landed_system, orbit_system, spin_system},
         industry::Factory,
         life_support::{LifeSupportChange, Station},
         mission::Command,
@@ -137,6 +137,7 @@ impl Sim {
         // Runs every frame, even while paused
         let now = self.clock.now();
         orbit_system(&mut self.world, now);
+        spin_system(&mut self.world, now);
         docked_position_system(&mut self.world);
         landed_system(&mut self.world);
     }
