@@ -196,7 +196,9 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] Noise
     - [x] IR spectrometer returns nothing on an unlit tile
       - [x] show what the sensor actually sees in the grayscale scope, not just the raycast
-    - [ ] optics noise scales with phase angle and slant angle
+    - [x] optics noise scales with phase angle and slant angle
+    - [ ] thermal emission fills in the 3 um band on hot tiles, which hides water on warm inner bodies
+  - [ ] grant the user access to the surface temperature body stat, as the mean of the known geomes with error tolerance
 - [ ] Mining && ISRU
   - A big pull of the game is having lots of resources and ores that spawn exactly where they would in the solar system, with resources that have distinct kinds of uses
   - And refinement chains that give nicer materials the deeper down the chain the user invests

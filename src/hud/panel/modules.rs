@@ -617,7 +617,7 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
             let lit = view.as_ref().is_some_and(|(_, pixels)| {
                 pixels
                     .iter()
-                    .any(|pixel| matches!(pixel, Pixel::Body{light, ..} if *light > 0.0))
+                    .any(|pixel| matches!(pixel, Pixel::Body{geometry, ..} if geometry.cos_incidence > 0.0))
             });
             let idle = match seen {
                 None => Some("no orbit"),

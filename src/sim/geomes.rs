@@ -5,6 +5,12 @@ use rand::Rng;
 
 use crate::sim::bodies::{Body, TileMap};
 
+// TODO:
+// - Sulfur volatiles
+// - methane volatiles
+// - ammonia volatiles
+// - carbon dioxide ice
+// - evaporate flats (gypsum, halite, borates, lithium bearing brines)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceGeome {
     WaterIce,
@@ -12,6 +18,11 @@ pub enum SurfaceGeome {
     ImpactEjecta,
 }
 
+// TODO:
+// - ultramafic (for Nickel and platinum group metals)
+// - kimberlitic
+// - pegmatitic
+// - carbonatite
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrustGeome {
     Ice,
@@ -79,18 +90,19 @@ impl GeomeStack {
         stacks
     }
 
-    pub fn albedo(&self) -> f64 {
+    pub fn single_scattering_albedo(&self) -> f64 {
         // old dust is darker than the crust it comes from
         const WEATHERED: f64 = 0.5;
-        // ice is bright
-        const FROST: f64 = 0.8;
+        // single-scatter albedo of frost
+        const FROST: f64 = 0.91;
 
+        // the single scattering albedo of fresh crust with no surface layer
         let fresh = match self.crust {
-            CrustGeome::Ice => 0.65,
-            CrustGeome::Mafic => 0.14,
-            CrustGeome::Anorthositic => 0.3,
-            CrustGeome::Basaltic => 0.2,
-            CrustGeome::Silicate => 0.35,
+            CrustGeome::Ice => 0.84,
+            CrustGeome::Mafic => 0.24,
+            CrustGeome::Anorthositic => 0.48,
+            CrustGeome::Basaltic => 0.34,
+            CrustGeome::Silicate => 0.55,
         };
         match self.surface {
             Some(SurfaceGeome::WaterIce) => FROST,
@@ -424,9 +436,13 @@ mod tests {
     #[test]
     fn dust_darkens_the_crust_but_maria_stay_darker_than_highlands() {
         let dust = Some(SurfaceGeome::Regolith);
-        assert!(over(dust, CrustGeome::Mafic).albedo() < over(None, CrustGeome::Mafic).albedo());
         assert!(
-            over(dust, CrustGeome::Mafic).albedo() < over(dust, CrustGeome::Anorthositic).albedo()
+            over(dust, CrustGeome::Mafic).single_scattering_albedo()
+                < over(None, CrustGeome::Mafic).single_scattering_albedo()
+        );
+        assert!(
+            over(dust, CrustGeome::Mafic).single_scattering_albedo()
+                < over(dust, CrustGeome::Anorthositic).single_scattering_albedo()
         );
     }
 
@@ -434,7 +450,8 @@ mod tests {
     fn frost_is_brighter_than_any_bare_crust() {
         for crust in CrustGeome::ALL {
             assert!(
-                over(Some(SurfaceGeome::WaterIce), crust).albedo() > over(None, crust).albedo()
+                over(Some(SurfaceGeome::WaterIce), crust).single_scattering_albedo()
+                    > over(None, crust).single_scattering_albedo()
             );
         }
     }

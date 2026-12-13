@@ -31,6 +31,7 @@ pub mod industry;
 pub mod life_support;
 pub mod mission;
 pub mod parts;
+pub mod photometry;
 pub mod propulsion;
 pub mod resources;
 pub mod sensor;

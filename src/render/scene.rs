@@ -21,8 +21,7 @@ use crate::{
     },
     sim::{
         bodies::{Body, Category, SurfaceTile, TileClass},
-        classifier::Knowledge,
-        geomes::{CrustGeome, GeomeStack, Layer, SurfaceGeome, TrueGeomes},
+        geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
         world_position::WorldPosition,
     },
 };
@@ -162,18 +161,22 @@ pub fn attach_body_model(
         Some(TileClass::Large) => "ico-320",
     };
     let mesh_id = renderer.get_mesh_id_from_name(mesh_name).unwrap();
-    let texture_id = if body.tile_class().is_some() {
+    let (texture_id, program) = if body.tile_class().is_some() {
         let geomes = world
             .get::<&TrueGeomes>(entity)
             .expect("every body with tiles gets geomes");
-        geome_texture(&geomes, renderer)
+        let program = renderer
+            .get_program_id_from_name("body")
+            .expect("load_assets adds the body program");
+        (geome_texture(&geomes, renderer), Some(program))
     } else {
-        body_texture(&body, renderer)
+        (body_texture(&body, renderer), None)
     };
     let r = body.body_radius;
     attach_model(
         world, renderer, models, entity, mesh_id, texture_id, r as f32,
     );
+    models.set_program(entity, program);
 }
 
 pub fn attach_craft_model(
@@ -223,7 +226,8 @@ fn geome_texture(geomes: &TrueGeomes, renderer: &RenderContext) -> TextureId {
         .iter()
         .flat_map(|stack| {
             let [r, g, b] = geome_color(*stack);
-            [r, g, b, 255]
+            let w = (stack.single_scattering_albedo() * 255.0).round() as u8;
+            [r, g, b, w]
         })
         .collect();
     renderer.create_texture_rgba(geomes.0.len() as u32, 1, &pixels)

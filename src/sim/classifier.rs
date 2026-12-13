@@ -243,11 +243,6 @@ mod tests {
         sensor::{Instrument, TileObservation},
     };
 
-    /// Get what the sensors know about each layer of the only tile of `observations`
-    fn known(observations: &Observations) -> [Knowledge; 3] {
-        tile_knowledge(observations, 0, &posterior(&Observations::default(), 0))
-    }
-
     /// Get the total probability of the stacks that `pick` selects
     fn share(stacks: &[(GeomeStack, f64)], pick: impl Fn(&GeomeStack) -> bool) -> f64 {
         stacks
@@ -305,14 +300,20 @@ mod tests {
         assert!((ocean - 1.0 / 3.0).abs() < 1e-9);
     }
 
-    /// Makes the observations of one tile that reads exactly like `stack`, with `weight`
-    fn reads_like(stack: GeomeStack, weight: f64) -> Observations {
+    /// The weight of one pass over a lit tile, from the mean light on the day side
+    const PASS: f64 = 0.25;
+
+    /// Makes the observations of one tile that reads exactly like `stack`, after `passes` passes
+    fn reads_like(stack: GeomeStack, passes: f64) -> Observations {
         let mean = Instrument::IrSpectrometer
             .signature(&stack)
             .iter()
             .map(|band| band.mean)
             .collect();
-        let tile = TileObservation { mean, weight };
+        let tile = TileObservation {
+            mean,
+            weight: passes * PASS,
+        };
         Observations(HashMap::from([(Instrument::IrSpectrometer, vec![tile])]))
     }
 

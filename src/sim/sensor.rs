@@ -15,6 +15,7 @@ use crate::{
         docking::{dock_root, Docking},
         geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
         hierarchy::ParentBody,
+        photometry::{normal_albedo, radiance_factor, Geometry},
         resources::power_factor,
         world_position::WorldPosition,
     },
@@ -44,7 +45,7 @@ impl Instrument {
     /// Get the stddev of the noise in each band of a full sample
     pub fn noise(&self) -> f64 {
         match self {
-            Instrument::IrSpectrometer => 0.02,
+            Instrument::IrSpectrometer => 0.01,
         }
     }
 }
@@ -65,7 +66,7 @@ pub enum Pixel {
     /// The parent body, at a tile if the body has tiles
     Body {
         tile: Option<u32>,
-        light: f64,
+        geometry: Geometry,
     },
 }
 
@@ -107,7 +108,7 @@ impl Sensor {
         &self,
         pos: DVec3,
         up: DVec3,
-        sun: Option<DVec3>,
+        sun: DVec3,
         radius: f64,
         tiles: &TileMap,
         n: usize,
@@ -134,8 +135,8 @@ impl Sensor {
                                 .filter(|&t| tiles.contains(t, hit))
                                 .or_else(|| tiles.tile_at(hit));
                             last_tile = tile;
-                            let light = sun.map_or(1.0, |sun| hit.normalize().dot(&sun).max(0.0));
-                            Pixel::Body { tile, light }
+                            let geometry = Geometry::new(hit.normalize(), sun, -dir);
+                            Pixel::Body { tile, geometry }
                         }
                         None => Pixel::Space,
                     }
@@ -191,19 +192,23 @@ pub fn sensor_pixels(
         .expect("every body has a TileMap");
     let pos = state.propagate(t, body.mu).ok()?.r;
 
-    let sun = (body.category != Category::Star).then(|| {
+    let sun = if body.category == Category::Star {
+        // a star makes its own light, so it always looks lit, no matter where you decided to ruin your sensor
+        pos.normalize()
+    } else {
+        // the sun is at the origin
         let body_pos = world
             .get::<&WorldPosition>(parent)
             .expect("every body has a WorldPosition")
             .pos;
         -body_pos.normalize()
-    });
+    };
 
     let pixels = sensor.look(pos, orbit_up(&state), sun, body.body_radius, &tiles, n);
     Some((parent, pixels))
 }
 
-/// Extract out the brightness from the pixels
+/// Get how bright each pixel looks to the sensor, or None if outside the FOV
 pub fn pixel_brightness(world: &World, body: Entity, pixels: &[Pixel]) -> Vec<Option<f64>> {
     let geomes = world
         .get::<&TrueGeomes>(body)
@@ -215,9 +220,16 @@ pub fn pixel_brightness(world: &World, body: Entity, pixels: &[Pixel]) -> Vec<Op
             Pixel::Space => Some(0.0),
             Pixel::Body {
                 tile: Some(tile),
-                light,
-            } => Some(geomes.0[tile as usize].albedo() * light),
-            Pixel::Body { tile: None, light } => Some(light),
+                geometry,
+            } => Some(radiance_factor(
+                geomes.0[tile as usize].single_scattering_albedo(),
+                geometry,
+            )),
+            // A body with no tiles has no grains to scatter, just do lambert
+            Pixel::Body {
+                tile: None,
+                geometry,
+            } => Some(geometry.cos_incidence.max(0.0)),
         })
         .collect()
 }
@@ -258,13 +270,13 @@ fn observe(
     pixels: &[Pixel],
     rng: &mut impl Rng,
 ) {
-    let seen: Vec<(u32, f64)> = pixels
+    let seen: Vec<(u32, Geometry)> = pixels
         .iter()
         .filter_map(|pixel| match *pixel {
             Pixel::Body {
                 tile: Some(tile),
-                light,
-            } => Some((tile, light)),
+                geometry,
+            } => Some((tile, geometry)),
             _ => None,
         })
         .collect();
@@ -272,15 +284,16 @@ fn observe(
         return;
     }
 
-    // Map each observed tile to its share of the pixels hitting the body
-    let mut footprint: HashMap<u32, f64> = HashMap::new();
-    for (tile, light) in &seen {
-        *footprint.entry(*tile).or_insert(0.0) += light / seen.len() as f64;
-    }
-
     let geomes = world
         .get::<&TrueGeomes>(body)
         .expect("every body has TrueGeomes");
+    // Map each observed tile to the light it sends from its share of the pixels hitting the body
+    let mut footprint: HashMap<u32, f64> = HashMap::new();
+    for (tile, geometry) in &seen {
+        let w = geomes.0[*tile as usize].single_scattering_albedo();
+        *footprint.entry(*tile).or_insert(0.0) += radiance_factor(w, *geometry) / seen.len() as f64;
+    }
+
     let mut observations = world
         .get::<&mut Observations>(body)
         .expect("every body has Observations");
@@ -288,19 +301,15 @@ fn observe(
         .0
         .entry(instrument)
         .or_insert_with(|| vec![TileObservation::default(); geomes.0.len()]);
-    for (tile, weight) in footprint
-        .into_iter()
-        // a dark pixel doesn't give any measurement
-        .filter(|&(_, weight)| weight > 0.0)
-    {
-        let z = reading(
-            instrument,
-            body,
-            tile,
-            &geomes.0[tile as usize],
-            weight,
-            rng,
-        );
+    for (tile, light) in footprint {
+        let stack = &geomes.0[tile as usize];
+        // A full sample would see the whole footprint from straight above, with the sun right behind the sensor
+        let weight = light / normal_albedo(stack.single_scattering_albedo());
+        if weight == 0.0 {
+            // a tile in the dark sends no light to read
+            continue;
+        }
+        let z = reading(instrument, body, tile, stack, weight, rng);
         tiles[tile as usize].add(&z, weight);
     }
 }
@@ -502,21 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn each_sample_spreads_one_unit_of_weight_over_the_tiles_it_sees() {
-        let (world, _, body) = orbiting(0.0);
-        ten_cadences(&world);
-        assert!((total_weight(&world, body) - 10.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_half_powered_sensor_samples_half_as_often() {
-        let (mut world, craft, body) = orbiting(100.0);
-        panel(&mut world, craft, 50.0);
-        ten_cadences(&world);
-        assert!((total_weight(&world, body) - 5.0).abs() < 0.05);
-    }
-
-    #[test]
     fn a_sensor_that_is_off_samples_nothing() {
         let (mut world, _, body) = orbiting(0.0);
         for (_, sensor) in world.query_mut::<&mut Sensor>() {
@@ -621,7 +615,7 @@ mod tests {
         let view = sensor(10.0).look(
             vec3(16.0, 0.0, 0.0),
             vec3(0.0, 0.0, 1.0),
-            None,
+            vec3(1.0, 0.0, 0.0),
             1.0,
             &no_tiles,
             N,
@@ -637,7 +631,7 @@ mod tests {
         let view = sensor(60.0).look(
             vec3(1.5, 0.0, 0.0),
             vec3(0.0, 0.0, 1.0),
-            None,
+            vec3(1.0, 0.0, 0.0),
             1.0,
             &tiles,
             N,
@@ -652,51 +646,6 @@ mod tests {
         assert!(latitude(view[(N - 1) * N + N / 2]) < 0.0);
     }
 
-    /// Gets the light on the pixels at the middle and near the edge of a far body, with the sun toward `sun`
-    fn middle_and_edge_light(sun: Option<DVec3>) -> (f64, f64) {
-        let no_tiles = TileMap::new(vec![]);
-        let view = sensor(10.0).look(
-            vec3(16.0, 0.0, 0.0),
-            vec3(0.0, 0.0, 1.0),
-            sun,
-            1.0,
-            &no_tiles,
-            N,
-        );
-        let light = |pixel: Pixel| match pixel {
-            Pixel::Body { light, .. } => light,
-            other => panic!("expected the body, got {other:?}"),
-        };
-        (light(view[8 * N + 8]), light(view[8 * N + 13]))
-    }
-
-    #[test]
-    fn the_night_side_gets_no_light() {
-        assert_eq!(
-            middle_and_edge_light(Some(vec3(-1.0, 0.0, 0.0))),
-            (0.0, 0.0)
-        );
-    }
-
-    #[test]
-    fn a_spot_gets_less_light_the_lower_its_sun_is() {
-        let (middle, edge) = middle_and_edge_light(Some(vec3(1.0, 0.0, 0.0)));
-        assert!(middle > 0.95);
-        assert!(edge < middle);
-    }
-
-    #[test]
-    fn a_star_lights_itself() {
-        assert_eq!(middle_and_edge_light(None), (1.0, 1.0));
-    }
-
-    #[test]
-    fn each_sample_under_a_high_sun_spreads_about_one_unit_of_weight_over_the_tiles_it_sees() {
-        let (world, _, body) = orbiting(0.0);
-        ten_cadences(&world);
-        assert!((total_weight(&world, body) - 10.0).abs() < 0.1);
-    }
-
     #[test]
     fn a_sensor_over_the_night_side_reads_nothing() {
         let (world, _, body) = orbiting(0.0);
@@ -706,21 +655,98 @@ mod tests {
         assert!(observations.0[&IR].iter().all(|tile| tile.mean.is_empty()));
     }
 
+    /// Gets the geometry at the middle and near the edge of a far body, with the sun toward `sun`
+    fn middle_and_edge(sun: DVec3) -> (Geometry, Geometry) {
+        let no_tiles = TileMap::new(vec![]);
+        let view = sensor(10.0).look(
+            vec3(16.0, 0.0, 0.0),
+            vec3(0.0, 0.0, 1.0),
+            sun,
+            1.0,
+            &no_tiles,
+            N,
+        );
+        let geometry = |pixel: Pixel| match pixel {
+            Pixel::Body { geometry, .. } => geometry,
+            other => panic!("expected the body, got {other:?}"),
+        };
+        (geometry(view[8 * N + 8]), geometry(view[8 * N + 13]))
+    }
+
     #[test]
-    fn a_pixel_looks_as_bright_as_the_light_its_tile_sends_back() {
+    fn the_night_side_faces_away_from_the_sun() {
+        let (middle, edge) = middle_and_edge(vec3(-1.0, 0.0, 0.0));
+        assert!(middle.cos_incidence < 0.0 && edge.cos_incidence < 0.0);
+    }
+
+    #[test]
+    fn the_sensor_sees_the_edge_of_the_body_at_a_slant() {
+        let (middle, edge) = middle_and_edge(vec3(1.0, 0.0, 0.0));
+        assert!(middle.cos_emission > 0.95);
+        assert!(edge.cos_emission < middle.cos_emission);
+    }
+
+    #[test]
+    fn a_star_looks_lit_from_wherever_the_sensor_is() {
+        let (world, _, body) = orbiting(0.0);
+        world.get::<&mut Body>(body).unwrap().category = Category::Star;
+        // The sun sits at the origin
+        world.get::<&mut WorldPosition>(body).unwrap().pos = DVec3::zeros();
+        let module = world.query::<&Sensor>().iter().next().unwrap().0;
+        let (_, pixels) = sensor_pixels(&world, module, EphemerisTime::epoch(), N).unwrap();
+        let Pixel::Body { geometry, .. } = pixels[8 * N + 8] else {
+            panic!("expected the star");
+        };
+        assert!(geometry.cos_incidence > 0.99);
+    }
+
+    #[test]
+    fn each_sample_spreads_at_most_one_unit_of_weight_over_the_tiles_it_sees() {
+        let (world, _, body) = orbiting(0.0);
+        ten_cadences(&world);
+        assert!((5.0..=10.0).contains(&total_weight(&world, body)));
+    }
+
+    #[test]
+    fn a_half_powered_sensor_samples_half_as_often() {
+        let (full, _, full_body) = orbiting(0.0);
+        ten_cadences(&full);
+        let (mut half, craft, half_body) = orbiting(100.0);
+        panel(&mut half, craft, 50.0);
+        ten_cadences(&half);
+        let ratio = total_weight(&half, half_body) / total_weight(&full, full_body);
+        assert!((ratio - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_tile_seen_from_straight_above_with_the_sun_behind_the_sensor_gets_a_full_sample() {
+        let (world, _, body) = orbiting(0.0);
+        let pixels = [Pixel::Body {
+            tile: Some(0),
+            geometry: Geometry::OVERHEAD,
+        }];
+        observe(&world, body, IR, &pixels, &mut StdRng::seed_from_u64(0));
+        assert_eq!(
+            world.get::<&Observations>(body).unwrap().0[&IR][0].weight,
+            1.0
+        );
+    }
+
+    #[test]
+    fn a_pixel_looks_as_bright_as_its_tile_in_that_light() {
         let (world, _, body) = orbiting(0.0);
         let pixels = [
             Pixel::Outside,
             Pixel::Space,
             Pixel::Body {
                 tile: Some(0),
-                light: 0.5,
+                geometry: Geometry::OVERHEAD,
             },
         ];
-        let albedo = stack(None, CrustGeome::Mafic, MantleGeome::Rock).albedo();
+        let w = stack(None, CrustGeome::Mafic, MantleGeome::Rock).single_scattering_albedo();
         assert_eq!(
             pixel_brightness(&world, body, &pixels),
-            vec![None, Some(0.0), Some(0.5 * albedo)]
+            vec![None, Some(0.0), Some(normal_albedo(w))]
         );
     }
 }

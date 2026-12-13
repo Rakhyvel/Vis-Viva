@@ -1,6 +1,9 @@
 use apricot::{error::Error, render::RenderContext};
 
-use crate::{render::icosphere, sim::bodies::TileSets};
+use crate::{
+    render::icosphere,
+    sim::{bodies::TileSets, photometry},
+};
 
 /// Object file data, used for meshes
 pub const UV_DATA: &[u8] = include_bytes!("../../res/uv-sphere.obj");
@@ -9,10 +12,24 @@ pub const CONE_DATA: &[u8] = include_bytes!("../../res/cone.obj");
 pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
     // Add programs to the renderer
     renderer.add_program_from_source(
-        include_str!("../shaders/starbox.vert"),
+        include_str!("../shaders/starbox.vert"), // TODO: Move these
         include_str!("../shaders/starbox.frag"),
         Some("starbox"),
     )?;
+    let body = renderer.add_program_from_source(
+        include_str!("shaders/body.vert"),
+        include_str!("shaders/body.frag"),
+        Some("body"),
+    )?;
+    renderer
+        .uniform(body, "u_asymmetry")
+        .set_f32(photometry::ASYMMETRY as f32);
+    renderer
+        .uniform(body, "u_surge")
+        .set_f32(photometry::SURGE as f32);
+    renderer
+        .uniform(body, "u_surge_width")
+        .set_f32(photometry::SURGE_WIDTH as f32);
 
     // Setup the mesh manager
     renderer.add_mesh_from_obj(UV_DATA, Some("uv"))?;
