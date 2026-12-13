@@ -10,12 +10,13 @@ use apricot::{
     geometry::rectangle::Rectangle,
     ui::{oklch, MsgQueue, Style, UpdateCx, Widget},
 };
+use hecs::{Entity, World};
 use nalgebra_glm::{vec2, vec4, Vec2, Vec4};
 
 use crate::{
     astro::epoch::EphemerisTime,
     sim::{
-        docking::{Docking, PortHost},
+        docking::{DockFailure, Docking, PortHost},
         events::Event,
         hierarchy::Named,
         industry::Factory,
@@ -246,6 +247,32 @@ pub fn build_marks(sim: &Sim) -> Vec<TimelineMark> {
     marks
 }
 
+pub fn dock_failure_mark(
+    world: &World,
+    craft: Entity,
+    host: Entity,
+    failure: DockFailure,
+    t: EphemerisTime,
+) -> TimelineMark {
+    let name = |e: Entity| {
+        world
+            .get::<&Named>(e)
+            .expect("crafts have names")
+            .name
+            .clone()
+    };
+    let full = match failure {
+        DockFailure::CraftFull => craft,
+        DockFailure::HostFull => host,
+    };
+    TimelineMark {
+        t,
+        kind: MarkKind::Critical,
+        subject: name(craft),
+        detail: format!("could not dock, {} has no free port", name(full)),
+    }
+}
+
 fn craft_name_from_event(sim: &Sim, event: &Event) -> (String, String) {
     match event {
         Event::SoiChange { craft, desc, .. } | Event::Burn { craft, desc, .. } => {
@@ -253,9 +280,20 @@ fn craft_name_from_event(sim: &Sim, event: &Event) -> (String, String) {
             (named.name.clone(), desc.to_string())
         }
 
-        Event::Launch { craft } | Event::Land { craft } | Event::Dock { craft, .. } => {
+        Event::Launch { craft } | Event::Land { craft } => {
             let named = sim.world().get::<&Named>(*craft).unwrap();
             (named.name.clone(), "???".to_string())
+        }
+
+        Event::Dock { craft, with } => {
+            let name = |e: Entity| {
+                sim.world()
+                    .get::<&Named>(e)
+                    .expect("crafts have names")
+                    .name
+                    .clone()
+            };
+            (name(*craft), format!("Docks with {}", name(*with)))
         }
 
         Event::FactoryComplete { craft, part_id } => {

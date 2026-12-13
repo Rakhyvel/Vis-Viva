@@ -189,9 +189,18 @@ pub fn apply(world: &mut World, now: EphemerisTime, event: Event, effects: &mut 
             effects.push(SimEffect::Focus { entity: craft });
         }
         Event::Dock { craft, with } => {
-            let Some((own_port, host_port)) = allocate_ports(world, craft, with) else {
-                // port got taken while we were in transit. Just stay in orbit.
-                return;
+            let (own_port, host_port) = match allocate_ports(world, craft, with) {
+                Ok(ports) => ports,
+                Err(failure) => {
+                    // a port got taken up while we were en route
+                    effects.push(SimEffect::DockFailed {
+                        craft,
+                        host: with,
+                        failure,
+                    });
+                    effects.push(SimEffect::Focus { entity: craft });
+                    return;
+                }
             };
 
             {

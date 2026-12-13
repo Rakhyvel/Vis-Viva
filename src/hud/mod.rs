@@ -3,7 +3,9 @@ use std::cell::RefCell;
 use apricot::{
     app::App,
     container,
-    ui::{Align, Bound, BoundText, Container, Flow, Justify, Label, Widget, STYLE},
+    ui::{
+        Align, Bound, BoundText, Button, ButtonLook, Container, Flow, Justify, Label, Widget, STYLE,
+    },
 };
 use hecs::World;
 use nalgebra_glm::{vec2, Vec4};
@@ -95,6 +97,19 @@ pub fn header_label(text: &str, app: &App) -> Label {
         .get_font_id_from_name("font-small-bold")
         .expect("font is loaded at app startup");
     Label::new(text.to_uppercase(), font, &app.renderer).color(STYLE.text_secondary)
+}
+
+/// keepin it amish up in here
+pub fn plain_button<Msg: Clone + 'static>(text: &str, msg: Msg, app: &App) -> Button<Msg> {
+    let font = app
+        .renderer
+        .get_font_id_from_name("font")
+        .expect("font is laoded at app startup");
+    Button::fit(text, font, &app.renderer, vec2(8.0, 4.0)).on_click(msg)
+}
+
+pub fn primary_button<Msg: Clone + 'static>(text: &str, msg: Msg, app: &App) -> Button<Msg> {
+    plain_button(text, msg, app).look(ButtonLook::accented(&STYLE))
 }
 
 pub fn stat_row<Msg: Clone + 'static>(

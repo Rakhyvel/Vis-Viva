@@ -18,6 +18,7 @@ fn main() -> Result<(), Error> {
         AppConfig {
             title: "Vis-Viva",
             window_size: I32Vec2::new(1536, 864),
+            escape_quits: false,
             ..Default::default()
         },
         Gameplay::new,

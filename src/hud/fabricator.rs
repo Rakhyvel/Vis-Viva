@@ -12,7 +12,7 @@ use nalgebra_glm::{vec2, Vec2};
 
 use crate::{
     astro::epoch::EphemerisTime,
-    hud::stat_row,
+    hud::{plain_button, stat_row},
     sim::{
         docking::Docking,
         industry::{cost_status, CostKind, CostLine},
@@ -58,9 +58,7 @@ impl FabricatorUi {
                         part_id,
                     });
                 }
-                FabricatorMessages::Close => {
-                    self.modal.set_shown(false);
-                }
+                FabricatorMessages::Close => self.close(),
             }
         }
 
@@ -108,7 +106,7 @@ impl FabricatorUi {
         const CARD_W: f32 = 300.0;
         const HEIGHT: f32 = 400.0;
 
-        let close = Button::text(vec2(CARD_W, 30.0), "Close").on_click(FabricatorMessages::Close);
+        let close = plain_button("Close", FabricatorMessages::Close, app);
 
         let mut inventory: Vec<Box<dyn Widget<FabricatorMessages>>> = Vec::new();
         inventory.push(Box::new(
@@ -301,9 +299,7 @@ impl FabricatorUi {
         }
 
         widgets.push(Box::new(
-            Button::text(vec2(280.0, 30.0), "BUILD")
-                .active(affordable)
-                .on_click(FabricatorMessages::Build(id)),
+            plain_button("Build", FabricatorMessages::Build(id), app).active(affordable),
         ));
 
         Container::new(widgets)
@@ -314,6 +310,10 @@ impl FabricatorUi {
 
     pub fn is_shown(&self) -> bool {
         self.modal.is_shown()
+    }
+
+    pub fn close(&mut self) {
+        self.modal.set_shown(false);
     }
 }
 

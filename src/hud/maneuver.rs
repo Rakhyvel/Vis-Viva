@@ -211,6 +211,11 @@ impl ManeuverModal {
         self.modal.is_shown()
     }
 
+    pub fn close(&mut self) {
+        self.porkchop = None;
+        self.modal.set_shown(false);
+    }
+
     pub fn update(
         &mut self,
         current_et: EphemerisTime,
@@ -258,13 +263,9 @@ impl ManeuverModal {
                 ManeuverMessages::ZoomPorkchopOut => {
                     self.zoom_porkchop(2.0, craft, current_et, world, app)
                 }
-                ManeuverMessages::Close => {
-                    self.porkchop = None;
-                    self.modal.set_shown(false);
-                }
+                ManeuverMessages::Close => self.close(),
                 ManeuverMessages::Confirm => {
-                    self.porkchop = None;
-                    self.modal.set_shown(false);
+                    self.close();
                     return self.computed_plan.take().map(|cmd| (craft, cmd));
                 }
             }
@@ -718,7 +719,7 @@ impl ManeuverModal {
                 let other = other_state.propagate(current_et, mu).ok()?;
                 let dr = (other.r - this.r).magnitude();
                 let dv = (other.v - this.v).magnitude();
-                let free_ports = allocate_ports(world, craft, entity).is_some();
+                let free_ports = allocate_ports(world, craft, entity).is_ok();
                 (dr < DOCKING_RANGE && dv < DOCKING_SPEED && free_ports)
                     .then(|| (entity, named.name.clone()))
             })

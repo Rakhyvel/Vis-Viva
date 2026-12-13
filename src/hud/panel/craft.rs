@@ -1,6 +1,9 @@
 use std::{cell::RefCell, rc::Rc};
 
-use apricot::ui::{Button, ButtonLook, Container, Flow, Justify, Label, Rule, STYLE};
+use apricot::{
+    container,
+    ui::{Align, Button, ButtonLook, Container, Flow, Justify, Label, Rule, STYLE},
+};
 use hecs::Entity;
 use nalgebra_glm::{vec2, Vec2};
 
@@ -9,26 +12,27 @@ use crate::{
     hud::{
         format, header_label,
         panel::{CommandMessages, PanelCtx},
-        set_if_changed, Binding, Section,
+        primary_button, set_if_changed, Binding, Section,
     },
     sim::{docking::Docking, hierarchy::Named, mission::ScheduledBurn, propulsion::Craft},
 };
 
 pub fn craft_selection(ctx: &PanelCtx, selected: Entity) -> Section {
-    let mut out = Section::default();
+    mission_section(ctx, selected)
+}
 
-    const WIDTH: f32 = 280.0;
-
-    if let Ok(_) = ctx.world.get::<&Docking>(selected) {
-        out.push(
-            Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Undock")
-                .on_click(CommandMessages::Undock { entity: selected }),
-        );
-    } else {
-        out.merge(mission_section(ctx, selected));
+/// Gives the main action of a craft, if it has one
+fn primary_action(
+    craft: Entity,
+    docked: bool,
+    idle: bool,
+) -> Option<(&'static str, CommandMessages)> {
+    match (idle, docked) {
+        (false, _) => None,
+        // A docked craft has to leave its host before it can fly a mission
+        (true, true) => Some(("Undock", CommandMessages::Undock { entity: craft })),
+        (true, false) => Some(("Plan mission", CommandMessages::OpenManeuver { craft })),
     }
-
-    out
 }
 
 fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
@@ -43,8 +47,7 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
         .unwrap();
 
     let craft = ctx.world.get::<&Craft>(selected).unwrap();
-
-    let is_idle = craft.command.is_none();
+    let docked = ctx.world.get::<&Docking>(selected).is_ok();
 
     out.push(header_label("Mission", ctx.app));
 
@@ -56,24 +59,29 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
             .ok()
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "???".into());
-
         let title = format!("{verb} {name}");
-        let header = if craft.command_scheduled {
-            title
+
+        if craft.command_scheduled {
+            out.push(Label::new(title, font, &ctx.app.renderer));
         } else {
-            format!("{title} (queued)")
-        };
-        out.push(Label::new(header, font, &ctx.app.renderer).color(STYLE.accent));
+            // A queued mission can still be called off, so a small link sits beside it
+            out.push(
+                container![
+                    Label::new(format!("{title} (queued)"), font, &ctx.app.renderer),
+                    Button::fit("Cancel", font, &ctx.app.renderer, vec2(0.0, 0.0))
+                        .look(ButtonLook::link(&STYLE))
+                        .on_click(CommandMessages::CancelCommand { craft: selected }),
+                ]
+                .flow(Flow::Horizontal)
+                .justify(Justify::SpaceBetween)
+                .cross_align(Align::Center)
+                .fixed_width(WIDTH)
+                .padding(vec2(0.0, 0.0)),
+            );
+        }
 
         for burn in command.burn_schedule() {
             out.merge(burn_card(ctx, &burn));
-        }
-
-        if !craft.command_scheduled {
-            out.push(
-                Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Cancel Mission")
-                    .on_click(CommandMessages::CancelCommand { craft: selected }),
-            );
         }
     } else {
         out.push(
@@ -82,13 +90,9 @@ fn mission_section(ctx: &PanelCtx, selected: Entity) -> Section {
         );
     }
 
-    if is_idle {
-        out.push(
-            Button::<CommandMessages>::text(vec2(WIDTH, 30.0), "Plan Mission...")
-                .look(ButtonLook::accented(&STYLE))
-                .on_click(CommandMessages::OpenManeuver { craft: selected }),
-        )
-    };
+    if let Some((text, msg)) = primary_action(selected, docked, craft.command.is_none()) {
+        out.push(primary_button(text, msg, ctx.app));
+    }
     out.push(Rule::horizontal(WIDTH));
 
     out

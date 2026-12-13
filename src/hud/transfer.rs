@@ -11,6 +11,7 @@ use nalgebra_glm::{vec2, Vec2};
 
 use crate::{
     astro::epoch::EphemerisTime,
+    hud::{plain_button, primary_button},
     sim::{
         docking::dock_tree,
         hierarchy::Named,
@@ -92,9 +93,7 @@ impl TransferUi {
                     }
                 }
                 TransferMessages::Cancel(e) => action = Some(TransferResult::Cancel(e)),
-                TransferMessages::Close => {
-                    self.modal.set_shown(false);
-                }
+                TransferMessages::Close => self.close(),
             }
         }
 
@@ -193,9 +192,8 @@ impl TransferUi {
             Box::new(Rule::horizontal(COL_W * 2.0)),
             Box::new(columns),
             Box::new(
-                Button::text(vec2(COL_W * 2.0, 30.0), "Start transfer")
-                    .active(self.from.is_some() && self.to.is_some())
-                    .on_click(TransferMessages::Transfer),
+                primary_button("Start transfer", TransferMessages::Transfer, app)
+                    .active(self.from.is_some() && self.to.is_some()),
             ),
             Box::new(Rule::horizontal(COL_W * 2.0)),
         ];
@@ -207,10 +205,11 @@ impl TransferUi {
         )));
         widgets.push(transfer_list(world, craft, COL_W * 2.0, app));
         widgets.push(Box::new(Rule::horizontal(COL_W * 2.0)));
-
-        widgets.push(Box::new(
-            Button::text(vec2(COL_W * 2.0, 30.0), "Close").on_click(TransferMessages::Close),
-        ));
+        widgets.push(Box::new(plain_button(
+            "Close",
+            TransferMessages::Close,
+            app,
+        )));
 
         self.modal = Modal::new(Box::new(
             Container::new(widgets)
@@ -230,6 +229,10 @@ impl TransferUi {
 
     pub fn is_shown(&self) -> bool {
         self.modal.is_shown()
+    }
+
+    pub fn close(&mut self) {
+        self.modal.set_shown(false);
     }
 }
 

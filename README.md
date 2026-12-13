@@ -120,7 +120,8 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
     - [ ] Scroll bars
     - [ ] show `unmeasured` in italic instead of `-` for bodies
     - [ ] text size based sizes, rather than raw pixels
-  - [ ] Make esc close the current modal, if any, rather than close the whole damn game!
+  - [x] Make esc close the current modal, if any, rather than close the whole damn game!
+  - [ ] transfers should degrade rather than end completely (if possible), with a warning mark rather than a critical one
 - [ ] Science
   - Rules:
     - Sensors reduce ambiguity. They differ in what they can see, not how well they can see.
@@ -336,6 +337,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] gotta be able to breed (or clone?) crew
   - [ ] win if you beam a message back to earth, huge amount of power, megaproject
 - [ ] Misc polish
+  - [ ] cinematic mode (F1) where the orbit lines disappear
   - [ ] camera in a rotating parent-body-selected reference frame
   - [ ] spherical planets with textures and normal maps from geomes, keep tiles as projected icosphere
   - [ ] render icon of the body in the panel

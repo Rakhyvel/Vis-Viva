@@ -39,7 +39,7 @@ pub struct FooterView {
 
 pub struct Footer {
     anchor: Anchor<TurnMessages>,
-    built_for: Option<(I32Vec2, u64, Option<EphemerisTime>)>,
+    built_for: Option<(I32Vec2, u64, u64)>,
 
     marks: Rc<RefCell<Vec<TimelineMark>>>,
     marks_version: u64,
@@ -123,7 +123,7 @@ impl Footer {
         let key = Some((
             app.window_size,
             self.marks_version,
-            self.pause_reasons.first().map(|m| m.t),
+            marks_digest(&self.pause_reasons),
         ));
         if key == self.built_for {
             return false;
@@ -216,6 +216,12 @@ impl Footer {
             ),
             Box::new(turn_controls),
         ]
+    }
+
+    pub fn dock_failed(&mut self, failure: TimelineMark) {
+        self.pause_reasons
+            .retain(|m| !(matches!(m.kind, MarkKind::Dock) && m.subject == failure.subject));
+        self.pause_reasons.insert(0, failure);
     }
 }
 

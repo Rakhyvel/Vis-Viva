@@ -5,7 +5,7 @@ use apricot::{
 };
 use nalgebra_glm::{vec2, vec4};
 
-use crate::{astro::epoch::EphemerisTime, sim::resources::Resource};
+use crate::{astro::epoch::EphemerisTime, hud::plain_button, sim::resources::Resource};
 
 #[derive(Clone)]
 enum GameOverMessages {
@@ -46,7 +46,7 @@ impl GameOverUi {
                     &app.renderer
                 )
                 .color(STYLE.text_secondary),
-                Button::text(vec2(WIDTH, 30.0), "Close").on_click(GameOverMessages::Close),
+                plain_button("Close", GameOverMessages::Close, app),
             ]
             .cross_align(Align::Center)
             .background_color(STYLE.surface)
@@ -61,9 +61,7 @@ impl GameOverUi {
     pub fn update(&mut self, app: &App) {
         for msg in recv_msgs(app, &mut self.modal) {
             match msg {
-                GameOverMessages::Close => {
-                    self.modal.set_shown(false);
-                }
+                GameOverMessages::Close => self.close(),
             }
         }
     }
@@ -74,5 +72,9 @@ impl GameOverUi {
 
     pub fn is_shown(&self) -> bool {
         self.modal.is_shown()
+    }
+
+    pub fn close(&mut self) {
+        self.modal.set_shown(false);
     }
 }

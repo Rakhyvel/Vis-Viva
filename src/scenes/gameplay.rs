@@ -20,7 +20,7 @@ use crate::{
         game_over::GameOverUi,
         maneuver::ManeuverModal,
         panel::{self, geology::GeologyView, panel_structure_bits, CommandMessages, PanelCtx},
-        timeline::{self},
+        timeline::{self, dock_failure_mark},
         transfer::{TransferResult, TransferUi},
         Binding,
     },
@@ -72,6 +72,10 @@ pub struct Gameplay {
 impl Scene for Gameplay {
     /// Update the scene every tick
     fn update(&mut self, app: &App) -> SceneCommand {
+        if app.input.key_pressed(Scancode::Escape) {
+            self.close_top_modal();
+        }
+
         let modal_open = self.fabricator_ui.is_shown()
             || self.maneuver_ui.is_shown()
             || self.transfer_ui.is_shown()
@@ -404,7 +408,28 @@ impl Gameplay {
                         self.game_over = true;
                     }
                 }
+                SimEffect::DockFailed {
+                    craft,
+                    host,
+                    failure,
+                } => {
+                    let now = self.sim.clock().now();
+                    let mark = dock_failure_mark(self.sim.world(), craft, host, failure, now);
+                    self.footer.dock_failed(mark);
+                }
             }
+        }
+    }
+
+    fn close_top_modal(&mut self) {
+        if self.game_over_ui.is_shown() {
+            self.game_over_ui.close();
+        } else if self.transfer_ui.is_shown() {
+            self.transfer_ui.close();
+        } else if self.maneuver_ui.is_shown() {
+            self.maneuver_ui.close();
+        } else if self.fabricator_ui.is_shown() {
+            self.fabricator_ui.close();
         }
     }
 

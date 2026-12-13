@@ -23,6 +23,13 @@ pub struct Docking {
     pub own_port: u32,
 }
 
+pub enum DockFailure {
+    /// Every port of the arriving craft is in use
+    CraftFull,
+    /// Every port of the host is in use
+    HostFull,
+}
+
 pub struct PortHost {
     /// bumped whenever something is docked or undocked
     /// TODO: don't have this field
@@ -31,10 +38,14 @@ pub struct PortHost {
     pub ports: u32,
 }
 
-pub fn allocate_ports(world: &World, craft: Entity, station: Entity) -> Option<(u32, u32)> {
-    next_free_port(world, craft).and_then(|craft_port| {
-        next_free_port(world, station).map(|station_port| (craft_port, station_port))
-    })
+pub fn allocate_ports(
+    world: &World,
+    craft: Entity,
+    host: Entity,
+) -> Result<(u32, u32), DockFailure> {
+    let own_port = next_free_port(world, craft).ok_or(DockFailure::CraftFull)?;
+    let host_port = next_free_port(world, host).ok_or(DockFailure::HostFull)?;
+    Ok((own_port, host_port))
 }
 
 pub fn next_free_port(world: &World, host: Entity) -> Option<u32> {

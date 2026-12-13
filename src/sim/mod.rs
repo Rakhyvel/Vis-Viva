@@ -6,7 +6,7 @@ use crate::{
     astro::epoch::EphemerisTime,
     sim::{
         clock::Clock,
-        docking::{Docking, PortHost},
+        docking::{DockFailure, Docking, PortHost},
         events::EventQueue,
         hierarchy::{docked_position_system, landed_system, orbit_system, spin_system},
         industry::Factory,
@@ -72,6 +72,11 @@ pub enum SimEffect {
     CrewLost {
         station: Entity,
         cause: Resource,
+    },
+    DockFailed {
+        craft: Entity,
+        host: Entity,
+        failure: DockFailure,
     },
 }
 

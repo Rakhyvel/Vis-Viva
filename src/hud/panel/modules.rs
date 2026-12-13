@@ -18,6 +18,7 @@ use crate::{
     hud::{
         format, header_label, key_label,
         panel::{CommandMessages, PanelCtx},
+        plain_button,
         sensor_view::SensorView,
         set_if_changed, stat_row, Binding, Section,
     },
@@ -464,13 +465,15 @@ fn fabricator_section(ctx: &PanelCtx, module: Entity) -> Section {
     let progress = Rc::new(Cell::new(0.0));
     let countdown = Rc::new(RefCell::new(String::new()));
 
-    out.push(switch_row(
-        "Fabricator",
-        &switch,
-        CommandMessages::ToggleFabricator {
-            fabricator_entity: module,
-        },
-        ctx,
+    out.push(row(
+        key_label("Fabricator", ctx.app),
+        plain_button(
+            "Build...",
+            CommandMessages::OpenFabricator {
+                fabricator_entity: module,
+            },
+            ctx.app,
+        ),
     ));
     out.push(row(
         Label::new(part_name, font, &ctx.app.renderer),
@@ -653,21 +656,25 @@ fn docked_craft_section(ctx: &PanelCtx, host: Entity, guest: Entity, view: Docke
         DockedView::Host => ("Docked to", host),
     };
     let name = &ctx.world.get::<&Named>(other).unwrap().name;
+    let link = container![
+        key_label(header, ctx.app),
+        Button::fit(name, font, &ctx.app.renderer, vec2(0.0, 0.0))
+            .look(ButtonLook::link(&STYLE))
+            .on_click(CommandMessages::SelectEntity { entity: other }),
+    ]
+    .flow(Flow::Horizontal)
+    .cross_align(Align::Center)
+    .padding(vec2(0.0, 0.0));
 
     let mut out = Section::default();
-    out.push(row(
-        container![
-            key_label(header, ctx.app),
-            Button::fit(name, font, &ctx.app.renderer, vec2(0.0, 0.0))
-                .look(ButtonLook::link(&STYLE))
-                .on_click(CommandMessages::SelectEntity { entity: other }),
-        ]
-        .flow(Flow::Horizontal)
-        .cross_align(Align::Center)
-        .padding(vec2(0.0, 0.0)),
-        Button::fit("Undock", font, &ctx.app.renderer, vec2(8.0, 4.0))
-            .on_click(CommandMessages::Undock { entity: guest }),
-    ));
+    match view {
+        DockedView::Guest => out.push(row(
+            link,
+            plain_button("Undock", CommandMessages::Undock { entity: guest }, ctx.app),
+        )),
+        // A docked craft undocks from the main action at the top of its own panel
+        DockedView::Host => out.push(link),
+    }
     out
 }
 
