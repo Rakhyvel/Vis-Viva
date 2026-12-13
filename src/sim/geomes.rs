@@ -7,10 +7,14 @@ use crate::sim::bodies::{Body, TileMap};
 
 // TODO:
 // - Sulfur volatiles
-// - methane volatiles
-// - ammonia volatiles
+// - methane volatiles (and seas?!)
+// - ammonia volatiles (and seas?!)
+// - tholin regolith
 // - carbon dioxide ice
 // - evaporate flats (gypsum, halite, borates, lithium bearing brines)
+// - liquid water seas?
+// - lava seas?
+/// Loose, often not-dense stuff on the surface of the body
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceGeome {
     WaterIce,
@@ -20,9 +24,11 @@ pub enum SurfaceGeome {
 
 // TODO:
 // - ultramafic (for Nickel and platinum group metals)
-// - kimberlitic
-// - pegmatitic
-// - carbonatite
+// - kimberlitic (diamonds, xenoliths, garnet)
+// - pegmatitic (lithium! REEs, beryllium, tantalum/niobium)
+// - carbonatite (REEs, phosphorus/apatite, niobium, exotic carbonates)
+// - clay
+/// What makes up the outer crust of the body, gives the bulk structural materials
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrustGeome {
     Ice,
@@ -64,6 +70,8 @@ impl MantleGeome {
     pub const ALL: [MantleGeome; 3] = [MantleGeome::Rock, MantleGeome::Ocean, MantleGeome::Iron];
 }
 
+// TODO: More cool local features like:
+// - Volcanoes, plumes, vents
 /// Full slice down
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GeomeStack {

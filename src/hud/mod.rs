@@ -63,16 +63,6 @@ impl Section {
         self.bindings.extend(other.bindings);
     }
 
-    fn into_card(self) -> Section {
-        let c = Container::new(self.widgets)
-            .fixed_width(280.0)
-            .border(STYLE.border, 1.0);
-        Section {
-            widgets: vec![Box::new(c)],
-            bindings: self.bindings,
-        }
-    }
-
     fn into_group(self) -> Section {
         let group = Container::new(self.widgets)
             .padding(vec2(0.0, 0.0))

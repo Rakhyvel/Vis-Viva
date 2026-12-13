@@ -1,6 +1,7 @@
 use std::{collections::HashMap, f64::consts::PI};
 
 use apricot::{
+    app::App,
     render::lines::{LineFade, LinePath, LineStyle},
     ui::STYLE,
 };
@@ -9,6 +10,7 @@ use nalgebra_glm::{DVec3, Vec3};
 
 use crate::{
     astro::{epoch::EphemerisTime, maneuver::sphere_of_influence, state::State, units::SUN_MU},
+    render::{camera::CameraRig, markers::marker_kind},
     sim::{
         bodies::Body,
         hierarchy::{get_ancestor, ParentBody},
@@ -19,11 +21,14 @@ use crate::{
 
 pub fn style_orbit_lines(
     world: &mut World,
-    camera_pos: DVec3,
+    rig: &CameraRig,
     highlighted: Option<Entity>,
     sun: Entity,
     now: EphemerisTime,
+    app: &App,
 ) {
+    let camera_pos = rig.world_pos();
+
     // Extract out the world positions
     let mut pos_map = HashMap::new();
     for (entity, world_pos) in world.query::<&WorldPosition>().iter() {
@@ -64,12 +69,36 @@ pub fn style_orbit_lines(
         );
     }
 
+    // Make each line the color of its marker
+    let mut kind_map = HashMap::new();
+    for (entity, assoc) in &assoc_entity_map {
+        let kind =
+            marker_kind(world, *assoc).expect("an orbit line belongs to a body or craft in flight");
+        kind_map.insert(*entity, kind);
+    }
+
     let mut mu_map = HashMap::new();
     for (entity, (_line, parent)) in world.query::<(&LinePath, &ParentBody)>().iter() {
         let parent_entity = parent.id;
         let parent_body_mu = world.get::<&Body>(parent_entity).unwrap().mu;
 
         mu_map.insert(entity, parent_body_mu);
+    }
+
+    // An orbit too small to read fades out, and its thing shows as a dot
+    let mut size_alphas = HashMap::new();
+    for (entity, (_line, parent)) in world.query::<(&LinePath, &ParentBody)>().iter() {
+        let assoc = *assoc_entity_map.get(&entity).unwrap();
+        let state = world
+            .get::<&State>(assoc)
+            .expect("an orbit line belongs to a thing with an orbit");
+        let (apoapsis, _) = state.apsides(*mu_map.get(&entity).unwrap());
+        let parent_pos = *pos_map.get(&parent.id).unwrap();
+        // always show escapee orbits
+        let alpha = apoapsis.map_or(1.0, |apo| {
+            orbit_size_alpha(rig.apparent_radius_px(apo, parent_pos, app))
+        });
+        size_alphas.insert(entity, alpha);
     }
 
     let mut mean_anomaly_map = HashMap::new();
@@ -122,19 +151,26 @@ pub fn style_orbit_lines(
         let parent_pos = pos_map.get(&parent.id).unwrap();
 
         let assoc = *assoc_entity_map.get(&entity).unwrap();
+        let kind = *kind_map.get(&entity).unwrap();
         let is_highlighted = highlighted == Some(assoc);
 
         line.style.color = STYLE.accent;
 
         if is_highlighted {
-            line.style.color.w = 1.0;
+            line.style.color = kind.selected_color();
             line.style.width = 2.0;
         } else {
+            line.style.color = kind.color();
             line.style.color.w = 0.36606;
             line.style.width = 1.0;
         }
 
         line.style.color.w *= proximity_alphas.get(&entity).unwrap();
+
+        // always show the selected orbit
+        if !is_highlighted {
+            line.style.color.w *= size_alphas.get(&entity).unwrap();
+        }
 
         let mean_anomaly = mean_anomaly_map.get(&entity).unwrap();
         line.style.fade = LineFade::Trail {
@@ -200,4 +236,13 @@ fn orbit_line(
 pub fn spawn_body_orbit_line(world: &mut World, body: Entity) {
     let line = orbit_line(world, body, None);
     world.spawn(line);
+}
+
+fn orbit_size_alpha(radius_px: f32) -> f32 {
+    /// Sets how big an orbit looks on screen, in pixels, when it has faded out
+    const ORBIT_GONE_PX: f32 = 12.0;
+    /// Sets how big an orbit looks on screen, in pixels, when it shows in full
+    const ORBIT_FULL_PX: f32 = 24.0;
+
+    ((radius_px - ORBIT_GONE_PX) / (ORBIT_FULL_PX - ORBIT_GONE_PX)).clamp(0.0, 1.0)
 }

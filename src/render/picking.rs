@@ -1,24 +1,17 @@
 use apricot::{
     app::App,
-    geometry::{ray::Ray, rectangle::Rectangle, sphere::Sphere},
+    geometry::{ray::Ray, sphere::Sphere},
     input::MouseButton,
-    render::{
-        assets::TextureId,
-        lines::{LineFade, LinePath, LineStyle},
-    },
+    render::lines::{LineFade, LinePath, LineStyle},
 };
 use hecs::{Entity, World};
-use nalgebra_glm::{rotate_z_vec3, vec2, vec4, Mat4, Vec2, Vec3};
+use nalgebra_glm::{rotate_z_vec3, vec4, Vec3};
 
 use crate::{
-    render::{
-        camera::{camera_target, CameraRig},
-        scene::{is_occluded, SceneObject},
-    },
+    render::{camera::CameraRig, markers::Markers, scene::SceneObject},
     sim::{
         bodies::{Body, Spin, SurfaceTile, TileMap},
-        hierarchy::{Landed, Named, ParentBody},
-        propulsion::Craft,
+        hierarchy::{Landed, ParentBody},
         world_position::WorldPosition,
     },
 };
@@ -51,13 +44,15 @@ impl Picker {
         world: &World,
         rig: &CameraRig,
         selected: Option<Entity>,
+        markers: &Markers,
         app: &App,
     ) -> Option<Entity> {
         self.hovered = None;
-        let craft = self.hover(world, rig, HoverKind::Craft, app);
+        let mouse = app.input.mouse_pos;
+        let marker = self.hover_on(markers.marker_under(mouse), app);
         let tile = self.hover_tile(world, rig, selected, app);
-        let body = self.hover(world, rig, HoverKind::Body, app);
-        craft.or(tile).or(body)
+        let model = self.hover_on(markers.model_under(mouse), app);
+        marker.or(tile).or(model)
     }
 
     pub fn sync_selected_tile(&mut self, world: &World, selected: Option<Entity>) {
@@ -72,44 +67,21 @@ impl Picker {
         sync_tile_path(&mut self.selected_tile, want, 1.0);
     }
 
-    pub fn render(&self, world: &World, rig: &CameraRig, selected: Option<Entity>, app: &App) {
-        let reticle = app.renderer.get_texture_id_from_name("reticle").unwrap();
-
-        // A selected craft sits dead center once the camera finishes swooshing to it
-        if let Some(entity) = selected {
-            let centered =
-                world.get::<&Craft>(entity).is_ok() && camera_target(world, entity) == entity;
-            if !rig.is_animating(app.seconds as f64) && centered {
-                let center = vec2(app.window_size.x as f32, app.window_size.y as f32) * 0.5;
-                draw_reticle(reticle, center, app);
-            }
-        }
-
-        // The hovered thin, if it's too small to see and not behind a body
-        if let (Some(hovered), Some(selected)) = (self.hovered, selected) {
-            if hovered != selected {
-                let pos = world.get::<&WorldPosition>(hovered).unwrap().pos;
-                let radius = world.get::<&Body>(hovered).map_or(0.0, |b| b.body_radius);
-
-                if let Some(screen_pos) = rig.world_to_screen(pos, app) {
-                    let too_small = rig.apparent_radius_px(radius, pos, app) < 2.0;
-                    let occluded_by_something_else =
-                        is_occluded(world, rig.world_pos(), hovered, pos);
-
-                    if too_small && !occluded_by_something_else {
-                        draw_reticle(reticle, screen_pos, app);
-                        let named = world.get::<&Named>(hovered).unwrap();
-                        app.renderer.draw_text(
-                            screen_pos + vec2(8.0, 8.0),
-                            &named.name,
-                            vec4(1.0, 1.0, 1.0, 1.0),
-                        );
-                    }
-                }
-            }
-        }
-
+    pub fn render(&self, world: &World, rig: &CameraRig, app: &App) {
         self.render_tile_outlines(world, rig, app);
+    }
+
+    pub fn hovered(&self) -> Option<Entity> {
+        self.hovered
+    }
+
+    fn hover_on(&mut self, entity: Option<Entity>, app: &App) -> Option<Entity> {
+        if self.hovered.is_some() {
+            return None; // something with higher prio is already hovered
+        }
+        let entity = entity?;
+        self.hovered = Some(entity);
+        app.input.take_click().then_some(entity)
     }
 
     fn hover(
@@ -286,17 +258,6 @@ impl Picker {
                 .draw_line_path(outline, rig.origin().transform(body_pos, turn));
         }
     }
-}
-
-/// The 16 px reticle, centred on `center`
-fn draw_reticle(texture: TextureId, center: Vec2, app: &App) {
-    const SIZE: f32 = 16.0;
-    app.renderer.draw_texture(
-        texture,
-        Rectangle::new(center.x - SIZE * 0.5, center.y - SIZE * 0.5, SIZE, SIZE),
-        Rectangle::new(0.0, 0.0, SIZE, SIZE),
-        vec4(1.0, 1.0, 1.0, 1.0),
-    );
 }
 
 /// Keep `slot`'s outline buffer matching `want`, only rebuilding it when the tile changes

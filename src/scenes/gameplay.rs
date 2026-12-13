@@ -28,6 +28,7 @@ use crate::{
         assets::load_assets,
         camera::{camera_target, focus_point, CameraRig},
         geology::GeologyTarget,
+        markers::Markers,
         orbit_lines::{redraw_orbit, replace_line_path, spawn_body_orbit_line, style_orbit_lines},
         picking::Picker,
         scene::{attach_body_model, attach_craft_model, SceneRenderer},
@@ -53,6 +54,7 @@ pub struct Gameplay {
     rig: CameraRig,
     scene: SceneRenderer,
     picker: Picker,
+    markers: Markers,
 
     footer: Footer,
     gui: Anchor<CommandMessages>,
@@ -206,9 +208,9 @@ impl Scene for Gameplay {
             self.rig
                 .orbit_controls(app, self.selected_body_radius().unwrap_or(0.0));
             let selected = self.selection.selected_entity();
-            if let Some(clicked) = self
-                .picker
-                .update(self.sim.world(), &self.rig, selected, app)
+            if let Some(clicked) =
+                self.picker
+                    .update(self.sim.world(), &self.rig, selected, &self.markers, app)
             {
                 self.selection.set_selected(clicked, app.seconds as f64);
             }
@@ -223,12 +225,13 @@ impl Scene for Gameplay {
         let highlighted = selected.filter(|_| !self.rig.is_animating(app.seconds as f64));
         let sun = self.selection.bodies[0];
         let now = self.sim.clock().now();
-        style_orbit_lines(
-            self.sim.world_mut(),
-            self.rig.world_pos(),
-            highlighted,
-            sun,
-            now,
+        style_orbit_lines(self.sim.world_mut(), &self.rig, highlighted, sun, now, app);
+        self.markers.update(
+            self.sim.world(),
+            &self.rig,
+            selected,
+            self.picker.hovered(),
+            app,
         );
 
         self.scene.sync_models(self.sim.world(), self.rig.origin());
@@ -257,9 +260,8 @@ impl Scene for Gameplay {
         app.renderer.set_font(font);
 
         self.scene.render(self.sim.world_mut(), &self.rig, app);
-        let selected = self.selection.selected_entity();
-        self.picker
-            .render(self.sim.world(), &self.rig, selected, app);
+        self.markers.render(app);
+        self.picker.render(self.sim.world(), &self.rig, app);
 
         // Draw GUI
         self.gui.render(app);
@@ -310,6 +312,7 @@ impl Gameplay {
             rig: CameraRig::new(),
             scene: SceneRenderer::new(models, &app.renderer)?,
             picker: Picker::default(),
+            markers: Markers::default(),
 
             selection,
 

@@ -716,7 +716,7 @@ mod tests {
     fn a_module_that_is_off_shows_its_rated_power_dimmed() {
         assert_eq!(
             switch_status(false, 5000.0, 1.0, None),
-            ("-5.00 kW".into(), STYLE.text_disabled)
+            ("-5.00 kW".into(), STYLE.text_secondary)
         );
     }
 

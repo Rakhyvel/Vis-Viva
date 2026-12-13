@@ -20,7 +20,7 @@ use crate::{
         starbox::Starbox,
     },
     sim::{
-        bodies::{Body, Category, Spin, SurfaceTile, TileClass},
+        bodies::{Body, Category, Spin, TileClass},
         geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
         world_position::WorldPosition,
     },
@@ -67,7 +67,6 @@ impl SceneRenderer {
 
         app.renderer.clear(vec4(0.01, 0.01, 0.01, 1.0));
         self.starbox.draw(&app.renderer);
-        draw_dots(world, rig, app);
         self.models.draw(&app.renderer);
         if let Some(model) = self.geology.body().and_then(|body| self.models.get(body)) {
             self.geology.draw(&app.renderer, model);
@@ -100,30 +99,6 @@ fn draw_line_paths(world: &World, origin: FloatingOrigin, app: &App) {
     for (_entity, (path, world_pos)) in world.query::<(&LinePath, &WorldPosition)>().iter() {
         app.renderer
             .draw_line_path(path, origin.transform(world_pos.pos, Mat4::identity()));
-    }
-}
-
-/// Draw all the models that are too small to be seen as their model as dots, so that they're still visible
-fn draw_dots(world: &World, rig: &CameraRig, app: &App) {
-    const SMALL_DOT_RADIUS: f32 = 1.0;
-
-    for (entity, (world_pos, _scene_obj)) in world
-        .query::<hecs::Without<(&WorldPosition, &SceneObject), &SurfaceTile>>()
-        .iter()
-    {
-        let Some(screen) = rig.world_to_screen(world_pos.pos, app) else {
-            continue;
-        };
-        let radius = world.get::<&Body>(entity).map_or(0.0, |b| b.body_radius);
-
-        let small_apparent_size =
-            rig.apparent_radius_px(radius, world_pos.pos, app) < SMALL_DOT_RADIUS;
-        let occluded_by_something_else = is_occluded(world, rig.world_pos(), entity, world_pos.pos);
-
-        if small_apparent_size && !occluded_by_something_else {
-            app.renderer
-                .fill_circle(screen, SMALL_DOT_RADIUS, vec4(1.0, 1.0, 1.0, 1.0));
-        }
     }
 }
 
