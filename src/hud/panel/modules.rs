@@ -31,7 +31,7 @@ use crate::{
             power_factor, resource_store_amount, station_net_watts, station_r_au,
             station_resource_amount_flow, Electrolyzer, Miner, Resource, ResourceStore, SolarPanel,
         },
-        sensor::{sensor_pixels, tiles_seen, Sensor},
+        sensor::{pixel_brightness, sensor_pixels, tiles_seen, Pixel, Sensor},
     },
 };
 
@@ -584,7 +584,7 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
         .expect("modules dock to a host")
         .host;
     let switch = Switch::new();
-    let pixels = Rc::new(RefCell::new(vec![]));
+    let brightness = Rc::new(RefCell::new(vec![]));
     let coverage = Rc::new(RefCell::new(String::new()));
 
     let mut out = Section::default();
@@ -596,7 +596,7 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
         },
         ctx,
     ));
-    out.push(SensorView::new(pixels.clone(), VIEW_PIXELS, 128.0));
+    out.push(SensorView::new(brightness.clone(), VIEW_PIXELS, 128.0));
     out.push(stat_row(
         "Tiles seen",
         coverage.clone(),
@@ -614,9 +614,15 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
             let seen = view
                 .as_ref()
                 .map(|(body, _)| tiles_seen(world, *body, sensor.instrument));
+            let lit = view.as_ref().is_some_and(|(_, pixels)| {
+                pixels
+                    .iter()
+                    .any(|pixel| matches!(pixel, Pixel::Body{light, ..} if *light > 0.0))
+            });
             let idle = match seen {
                 None => Some("no orbit"),
                 Some((_, 0)) => Some("no surface"),
+                Some(_) if !lit => Some("no sunlight"),
                 Some(_) => None,
             };
             switch.show(
@@ -632,7 +638,9 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
                     _ => "-".into(),
                 },
             );
-            *pixels.borrow_mut() = view.map(|(_, pixels)| pixels).unwrap_or_default();
+            *brightness.borrow_mut() = view
+                .map(|(body, pixels)| pixel_brightness(world, body, &pixels))
+                .unwrap_or_default();
         }));
 
     out

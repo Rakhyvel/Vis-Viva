@@ -3,23 +3,25 @@ use std::{cell::RefCell, rc::Rc};
 use apricot::{
     app::App,
     geometry::rectangle::Rectangle,
-    ui::{MsgQueue, UpdateCx, Widget},
+    ui::{oklch, MsgQueue, UpdateCx, Widget},
 };
 use nalgebra_glm::{vec2, vec4, Vec2};
 
 use crate::sim::sensor::Pixel;
 
-/// Draws the pixels that a sensor sees, with each tile in a different gray
+/// What the sensor sees, in grayscale
 pub struct SensorView {
-    pixels: Rc<RefCell<Vec<Pixel>>>,
+    // TODO: units?
+    /// The light from each pixel, or None for outside the field of view
+    brightness: Rc<RefCell<Vec<Option<f64>>>>,
     n: usize,
     rect: Rectangle,
 }
 
 impl SensorView {
-    pub fn new(pixels: Rc<RefCell<Vec<Pixel>>>, n: usize, size: f32) -> Self {
+    pub fn new(brightness: Rc<RefCell<Vec<Option<f64>>>>, n: usize, size: f32) -> Self {
         Self {
-            pixels,
+            brightness,
             n,
             rect: Rectangle::new(0.0, 0.0, size, size),
         }
@@ -32,17 +34,18 @@ impl<Msg: Clone + 'static> Widget<Msg> for SensorView {
     fn update(&mut self, _cx: &UpdateCx, _msgq: &mut MsgQueue<Msg>) {}
 
     fn render(&self, app: &App) {
+        const WHITE: f64 = 0.8;
+
         let cell = self.rect.size.x / self.n as f32;
-        for (i, pixel) in self.pixels.borrow().iter().enumerate() {
-            let gray = match pixel {
-                Pixel::Outside => continue,
-                Pixel::Space => 0.0,
-                Pixel::Body(_) => 1.0,
+        for (i, brightness) in self.brightness.borrow().iter().enumerate() {
+            let Some(brightness) = *brightness else {
+                continue;
             };
+            let lightness = (brightness / WHITE).min(1.0).cbrt() as f32;
             let corner = self.rect.pos + vec2((i % self.n) as f32, (i / self.n) as f32) * cell;
             app.renderer.fill_rect(
                 Rectangle::new(corner.x, corner.y, cell, cell),
-                vec4(gray, gray, gray, 1.0),
+                oklch(lightness, 0.0, 0.0, 1.0),
             );
         }
     }

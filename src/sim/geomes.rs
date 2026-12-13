@@ -78,6 +78,26 @@ impl GeomeStack {
         }
         stacks
     }
+
+    pub fn albedo(&self) -> f64 {
+        // old dust is darker than the crust it comes from
+        const WEATHERED: f64 = 0.5;
+        // ice is bright
+        const FROST: f64 = 0.8;
+
+        let fresh = match self.crust {
+            CrustGeome::Ice => 0.65,
+            CrustGeome::Mafic => 0.14,
+            CrustGeome::Anorthositic => 0.3,
+            CrustGeome::Basaltic => 0.2,
+            CrustGeome::Silicate => 0.35,
+        };
+        match self.surface {
+            Some(SurfaceGeome::WaterIce) => FROST,
+            Some(SurfaceGeome::Regolith) => fresh * WEATHERED,
+            Some(SurfaceGeome::ImpactEjecta) | None => fresh,
+        }
+    }
 }
 
 pub struct TrueGeomes(pub Vec<GeomeStack>);
@@ -87,14 +107,6 @@ pub enum Layer {
     Surface,
     Crust,
     Mantle,
-}
-
-/// Names one geome in one layer
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Geome {
-    Surface(Option<SurfaceGeome>),
-    Crust(CrustGeome),
-    Mantle(MantleGeome),
 }
 
 impl Layer {
@@ -121,6 +133,14 @@ impl Layer {
             Layer::Mantle => MantleGeome::ALL.map(Geome::Mantle).to_vec(),
         }
     }
+}
+
+/// Names one geome in one layer
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Geome {
+    Surface(Option<SurfaceGeome>),
+    Crust(CrustGeome),
+    Mantle(MantleGeome),
 }
 
 const ICY: f64 = 0.05;
@@ -391,5 +411,31 @@ mod tests {
             maria,
             (tile_map.tris.len() as f64 * lowland_fraction(&moon())).round() as usize
         );
+    }
+
+    fn over(surface: Option<SurfaceGeome>, crust: CrustGeome) -> GeomeStack {
+        GeomeStack {
+            surface,
+            crust,
+            mantle: MantleGeome::Rock,
+        }
+    }
+
+    #[test]
+    fn dust_darkens_the_crust_but_maria_stay_darker_than_highlands() {
+        let dust = Some(SurfaceGeome::Regolith);
+        assert!(over(dust, CrustGeome::Mafic).albedo() < over(None, CrustGeome::Mafic).albedo());
+        assert!(
+            over(dust, CrustGeome::Mafic).albedo() < over(dust, CrustGeome::Anorthositic).albedo()
+        );
+    }
+
+    #[test]
+    fn frost_is_brighter_than_any_bare_crust() {
+        for crust in CrustGeome::ALL {
+            assert!(
+                over(Some(SurfaceGeome::WaterIce), crust).albedo() > over(None, crust).albedo()
+            );
+        }
     }
 }
