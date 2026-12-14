@@ -17,8 +17,9 @@ void main() {
     vec2 top = ray_sphere(ro, rd, u_top);
     if (top.y <= 0.0) discard;
     float start = max(top.x, 0.0);
+    // only a body without tiles has a round floor, past the flat tiles of the others there is more air
     float floor_hit = ray_sphere(ro, rd, u_radius).x;
-    bool hits_floor = floor_hit > 0.0;
+    bool hits_floor = u_opaque_floor && floor_hit > 0.0;
     float end = hits_floor ? floor_hit : top.y;
 
     // sunlight of pi makes a white sheet facing the sun come out at 1

@@ -44,20 +44,15 @@ void main() {
         return;
     }
 
-    vec3 ro = u_camera_pos - u_center;
-    vec3 rd = -v;
-    float start = max(ray_sphere(ro, rd, u_top).x, 0.0);
-    float floor_hit = ray_sphere(ro, rd, u_radius).x;
-    float end = length(v_world_pos - u_camera_pos);
-    if (floor_hit > 0.0) {
-        end = min(end, floor_hit); // deal with the fact the bodies are icospheres
-    }
-
     // Sunlight reaches the ground through the air, and the rest of the sky lights it too
-    vec3 p = ro + rd * end;
+    vec3 p = v_world_pos - u_center;
     vec3 ground = albedo * (shade * sun_transmittance(p, u_sun) + sky_light(p, u_sun));
 
+    // The light off the ground comes back up through the air, which follows the tiles all the way down
+    vec3 ro = u_camera_pos - u_center;
+    float start = max(ray_sphere(ro, -v, u_top).x, 0.0);
+    float end = length(v_world_pos - u_camera_pos);
     vec3 trans;
-    vec3 light = PI * scatter(ro, rd, start, end, u_sun, STEPS, trans);
+    vec3 light = PI * scatter(ro, -v, start, end, u_sun, STEPS, trans);
     color = vec4(tonemap(light + trans * ground), 1.0);
 }

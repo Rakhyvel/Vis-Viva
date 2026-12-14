@@ -1,24 +1,26 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, f32::consts::PI};
 
 use apricot::{
     camera::floating_origin::FloatingOrigin,
     error::Error,
+    geometry::tri::Tri,
     model_set::Model,
     opengl::DrawOptions,
     render::{
-        assets::{MeshId, ProgramId},
+        assets::{MeshId, ProgramId, TextureId},
         target::{RenderTarget, TargetFormat},
         RenderContext,
     },
 };
 use hecs::{Entity, World};
 use nalgebra_glm::{vec4, DVec3, Vec3};
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use crate::{
     astro::units::METERS_PER_EARTH_RADIUS,
     sim::{
         atmosphere::Atmosphere,
-        bodies::Body,
+        bodies::{Body, Spin, TileMap},
         optics::{Aerosol, Optics},
         world_position::WorldPosition,
     },
@@ -28,10 +30,12 @@ use crate::{
 const TRANSMITTANCE_UNIT: u32 = 3;
 const MULTIPLE_UNIT: u32 = 4;
 const SKY_LIGHT_UNIT: u32 = 5;
+const GROUND_UNIT: u32 = 6;
 /// the sizes of the lookups, the same as in air.glsl
 const TRANSMITTANCE_SIZE: (u32, u32) = (128, 64);
 const MULTIPLE_SIZE: u32 = 32;
 const SKY_LIGHT_SIZE: u32 = 32;
+const GROUND_SIZE: (u32, u32) = (1024, 512);
 /// how many scale heights up the top of the air is, where it is about a millionth as thick as at the bottom
 const TOP_SCALE_HEIGHTS: f64 = 14.0;
 /// how much bigger than the top of the air the shell mesh is, so its flat faces do not cut into the air
@@ -53,12 +57,18 @@ struct Shell {
     transmittance: RenderTarget,
     multiple: RenderTarget,
     sky_light: RenderTarget,
+    ground: Option<TextureId>,
 }
 
 impl Shell {
-    fn new(body: &Body, air: &Atmosphere, renderer: &RenderContext) -> Result<Self, Error> {
+    fn new(
+        body: &Body,
+        air: &Atmosphere,
+        ground: Option<TextureId>,
+        renderer: &RenderContext,
+    ) -> Result<Self, Error> {
         let optics = Optics::of(air, body.surface_gravity());
-        let (floor, opaque_floor) = floor_of(&optics, body.tile_class().is_some());
+        let (floor, opaque_floor) = floor_of(&optics, ground.is_some());
         let (width, height) = TRANSMITTANCE_SIZE;
         Ok(Self {
             radius: body.body_radius,
@@ -73,6 +83,7 @@ impl Shell {
                 TargetFormat::Hdr,
             )?,
             sky_light: renderer.create_render_target_with(SKY_LIGHT_SIZE, 1, TargetFormat::Hdr)?,
+            ground,
         })
     }
 }
@@ -123,11 +134,21 @@ impl AirShells {
             renderer
                 .uniform(program, "u_sky_light_lut")
                 .set_i32(SKY_LIGHT_UNIT as i32);
+            renderer
+                .uniform(program, "u_ground_lut")
+                .set_i32(GROUND_UNIT as i32);
         }
 
+        // bodies with the same tiles share one ground lookup
+        let mut grounds: HashMap<usize, TextureId> = HashMap::new();
         let mut shells = HashMap::new();
-        for (entity, (body, air)) in world.query::<(&Body, &Atmosphere)>().iter() {
-            let shell = Shell::new(body, air, renderer)?;
+        for (entity, (body, air, tiles)) in world.query::<(&Body, &Atmosphere, &TileMap)>().iter() {
+            let ground = (!tiles.tris.is_empty()).then(|| {
+                *grounds
+                    .entry(tiles.tris.len())
+                    .or_insert_with(|| ground_texture(&tiles.tris, renderer))
+            });
+            let shell = Shell::new(body, air, ground, renderer)?;
             // the multiple scattering is worked out from the transmittance
             bake(
                 renderer,
@@ -166,7 +187,8 @@ impl AirShells {
                     .get::<&WorldPosition>(entity)
                     .expect("every body has a WorldPosition")
                     .pos;
-                (pos, shell)
+                let spin = *world.get::<&Spin>(entity).expect("every body has a Spin");
+                (pos, spin, shell)
             })
             .collect();
         order.sort_by(|a, b| {
@@ -175,13 +197,13 @@ impl AirShells {
                 .total_cmp(&(a.0 - origin.pos).norm())
         });
 
-        for (pos, shell) in order {
+        for (pos, spin, shell) in order {
             upload(renderer, self.program, shell);
-            place(renderer, self.program, pos, origin);
+            place(renderer, self.program, pos, spin, origin);
             renderer
                 .uniform(self.program, "u_opaque_floor")
                 .set_i32(shell.opaque_floor as i32);
-            bind(renderer, shell);
+            bind(renderer, self.program, shell);
             let scale = nalgebra_glm::scaling(&Vec3::repeat((shell.top * MESH_SLACK) as f32));
             renderer.draw_mesh_with_program(
                 self.program,
@@ -207,32 +229,87 @@ impl AirShells {
             .get::<&WorldPosition>(entity)
             .expect("every model is a body with a WorldPosition")
             .pos;
-        place(renderer, self.ground_program, pos, origin);
+        let spin = *world.get::<&Spin>(entity).expect("every body has a Spin");
+        place(renderer, self.ground_program, pos, spin, origin);
         let shell = self.shells.get(&entity);
         renderer
             .uniform(self.ground_program, "u_has_air")
             .set_i32(shell.is_some() as i32);
         if let Some(shell) = shell {
             upload(renderer, self.ground_program, shell);
-            bind(renderer, shell);
+            bind(renderer, self.ground_program, shell);
         }
     }
 }
 
-/// set where the body at `pos` is from the camera, and which way the sun is
-fn place(renderer: &RenderContext, program: ProgramId, pos: DVec3, origin: FloatingOrigin) {
+/// Set where the body at `pos` is from the camera, how far it has turned, and which way its sun is
+fn place(
+    renderer: &RenderContext,
+    program: ProgramId,
+    pos: DVec3,
+    spin: Spin,
+    origin: FloatingOrigin,
+) {
+    // the sun is at the world origin
     let sun: Vec3 = nalgebra_glm::convert(-pos.normalize());
     renderer.uniform(program, "u_sun").set_vec3(&sun);
     renderer
         .uniform(program, "u_center")
         .set_vec3(&origin.relative(pos));
+    // undo the turn that the model gets from its spin
+    let turn = nalgebra_glm::mat4_to_mat3(&nalgebra_glm::rotation(-spin.angle as f32, &Vec3::z()));
+    renderer.uniform(program, "u_turn").set_mat3(&turn);
 }
 
-/// bind the lookups of `shell` to the texture units that the programs read them from
-fn bind(renderer: &RenderContext, shell: &Shell) {
+/// Bind the lookups of `shell` to the texture units that `program` reads them from
+fn bind(renderer: &RenderContext, program: ProgramId, shell: &Shell) {
     renderer.bind_texture_unit(TRANSMITTANCE_UNIT, shell.transmittance.texture);
     renderer.bind_texture_unit(MULTIPLE_UNIT, shell.multiple.texture);
     renderer.bind_texture_unit(SKY_LIGHT_UNIT, shell.sky_light.texture);
+    renderer
+        .uniform(program, "u_faceted")
+        .set_i32(shell.ground.is_some() as i32);
+    if let Some(ground) = shell.ground {
+        renderer.bind_texture_unit(GROUND_UNIT, ground);
+    }
+}
+
+/// make the lookup of how far out the flat `tris` are in each direction of the body's own frame
+fn ground_texture(tris: &[Tri], renderer: &RenderContext) -> TextureId {
+    let (width, height) = GROUND_SIZE;
+    let reach = reaches(tris);
+    let pixels: Vec<u8> = (0..height)
+        .into_par_iter()
+        .flat_map_iter(|row| {
+            let lat = ((row as f32 + 0.5) / height as f32 - 0.5) * PI;
+            let reach = &reach;
+            (0..width).flat_map(move |col| {
+                let lon = ((col as f32 + 0.5) / width as f32 - 0.5) * 2.0 * PI;
+                let dir = [lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin()];
+                // two bytes, so the air can tell heights far smaller than the dips apart
+                let bits = (ground_radius(reach, dir) * 65535.0).round() as u16;
+                [(bits >> 8) as u8, (bits & 0xFF) as u8, 0, 255]
+            })
+        })
+        .collect();
+    let texture = renderer.create_texture_rgba(width, height, &pixels);
+    renderer.get_texture_from_id(texture).set_smooth(true);
+    texture
+}
+
+fn reaches(tris: &[Tri]) -> Vec<[f32; 3]> {
+    tris.iter()
+        .map(|tri| (tri.normal() / tri.normal().dot(&tri.v0())).into())
+        .collect()
+}
+
+fn ground_radius(reach: &[[f32; 3]], dir: [f32; 3]) -> f32 {
+    // the tile that dir goes out through has the nearest plane, the same rule as TileMap::tile_at
+    let nearest = reach
+        .iter()
+        .map(|r| r[0] * dir[0] + r[1] * dir[1] + r[2] * dir[2])
+        .fold(0.0, f32::max);
+    (1.0 / nearest).min(1.0)
 }
 
 /// Get the radius of the top of the air, in Earth radii, where both the gas and the haze have thinned out
@@ -290,7 +367,7 @@ fn bake(renderer: &RenderContext, program: ProgramId, shell: &Shell, target: &Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::optics::CloudTops;
+    use crate::{render::icosphere, sim::optics::CloudTops};
 
     fn optics(scale_height: f64, haze_height: Option<f64>, clouds: Option<CloudTops>) -> Optics {
         Optics {
@@ -342,5 +419,29 @@ mod tests {
             (ROCK, false)
         );
         assert_eq!(floor_of(&optics(8400.0, None, None), false), (ROCK, true));
+    }
+
+    /// Gets how far the middle of the first tile dips under the ball, as a share of the radius
+    fn dip(subdivisions: u32) -> f32 {
+        let tris = icosphere::generate(subdivisions).tile_tris;
+        let tri = tris[0];
+        let middle = ((tri.v0() + tri.v1() + tri.v2()) / 3.0).normalize();
+        1.0 - ground_radius(&reaches(&tris), middle.into())
+    }
+
+    #[test]
+    fn the_ground_of_an_icosahedron_dips_to_its_inradius_but_its_corners_touch_the_ball() {
+        let tris = icosphere::generate(0).tile_tris;
+        // an icosahedron with its corners on a unit ball has an inradius of 0.7947
+        assert!((dip(0) - (1.0 - 0.7947)).abs() < 1e-3);
+        let corner = tris[0].v0().normalize();
+        assert!((ground_radius(&reaches(&tris), corner.into()) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn finer_icospheres_dip_less() {
+        assert!(dip(2) < dip(1) && dip(1) < dip(0));
+        // about one percent for the tiles of the largest bodies
+        assert!((0.005..0.02).contains(&dip(2)));
     }
 }
