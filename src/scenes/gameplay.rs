@@ -26,12 +26,12 @@ use crate::{
     },
     render::{
         assets::load_assets,
-        camera::{camera_target, focus_point, CameraRig},
+        camera::{camera_target, focus_point, framing_distance, BodyScale, CameraRig},
         geology::GeologyTarget,
         markers::Markers,
         orbit_lines::{redraw_orbit, replace_line_path, spawn_body_orbit_line, style_orbit_lines},
         picking::Picker,
-        scene::{attach_body_model, attach_craft_model, SceneRenderer},
+        scene::{attach_body_model, SceneRenderer},
     },
     scenes::selection::SelectionState,
     sim::{
@@ -55,6 +55,7 @@ pub struct Gameplay {
     scene: SceneRenderer,
     picker: Picker,
     markers: Markers,
+    body_scale: BodyScale,
 
     footer: Footer,
     gui: Anchor<CommandMessages>,
@@ -217,7 +218,9 @@ impl Scene for Gameplay {
         }
 
         let focus = focus_point(self.sim.world(), self.selection.selected_entity());
-        self.rig.update(focus, self.selection.changed_at, app);
+        let framing = self.framing_distance(app);
+        self.rig
+            .update(focus, framing, self.selection.changed_at, app);
 
         let selected = self.selection.selected_entity();
         self.picker.sync_selected_tile(self.sim.world(), selected);
@@ -297,14 +300,15 @@ impl Gameplay {
         }
 
         for &craft in &crafts {
-            attach_craft_model(&mut world, &app.renderer, &mut models, craft);
             if world.get::<&State>(craft).is_ok() {
                 redraw_orbit(&mut world, craft, None);
             }
         }
 
         let mut selection = SelectionState::new(crafts, bodies, vec![]);
-        selection.set_selected(station, app.seconds as f64 - 1.0);
+        selection.set_selected(station, f64::NEG_INFINITY);
+
+        let body_scale = BodyScale::of(&world);
 
         let mut retval = Self {
             sim: Sim::new(world, parts),
@@ -313,6 +317,7 @@ impl Gameplay {
             scene: SceneRenderer::new(models, &app.renderer)?,
             picker: Picker::default(),
             markers: Markers::default(),
+            body_scale,
 
             selection,
 
@@ -377,12 +382,6 @@ impl Gameplay {
                     self.sim.world_mut().remove_one::<State>(craft).ok();
                 }
                 SimEffect::CraftSpawned { craft } => {
-                    attach_craft_model(
-                        self.sim.world_mut(),
-                        &app.renderer,
-                        self.scene.models_mut(),
-                        craft,
-                    );
                     self.selection.crafts.push(craft);
                 }
                 SimEffect::Focus { entity } => {
@@ -487,5 +486,15 @@ impl Gameplay {
         for binding in &self.gui_bindings {
             binding.sync(self.sim.world(), now);
         }
+    }
+
+    fn framing_distance(&self, app: &App) -> Option<f64> {
+        let selected = self.selection.selected_entity()?;
+        let body = self.sim.world().get::<&Body>(selected).ok()?;
+        let view_height = app.renderer.viewport().height;
+        let px = self
+            .body_scale
+            .framed_px(body.body_radius, view_height / 2.0);
+        Some(framing_distance(body.body_radius, px, view_height))
     }
 }

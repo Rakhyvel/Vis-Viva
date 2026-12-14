@@ -51,10 +51,6 @@ impl SceneRenderer {
         })
     }
 
-    pub fn models_mut(&mut self) -> &mut ModelSet<Entity> {
-        &mut self.models
-    }
-
     /// Draw that splish yo
     pub fn render(&mut self, world: &mut World, rig: &CameraRig, app: &App) {
         app.renderer.set_camera(*rig.camera());
@@ -157,17 +153,6 @@ pub fn attach_body_model(
         world, renderer, models, entity, mesh_id, texture_id, r as f32,
     );
     models.set_program(entity, program);
-}
-
-pub fn attach_craft_model(
-    world: &mut World,
-    renderer: &RenderContext,
-    models: &mut ModelSet<Entity>,
-    craft: Entity,
-) {
-    let mesh_id = renderer.get_mesh_id_from_name("cone").unwrap();
-    let texture_id = renderer.get_texture_id_from_name("europa").unwrap();
-    attach_model(world, renderer, models, craft, mesh_id, texture_id, 0.01);
 }
 
 /// Add a model for `entity` to `models` and to the BVH, and give it a `SceneObject` with the same scale

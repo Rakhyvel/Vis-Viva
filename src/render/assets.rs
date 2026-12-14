@@ -7,7 +7,6 @@ use crate::{
 
 /// Object file data, used for meshes
 pub const UV_DATA: &[u8] = include_bytes!("../../res/uv-sphere.obj");
-pub const CONE_DATA: &[u8] = include_bytes!("../../res/cone.obj");
 
 pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
     // Add programs to the renderer
@@ -33,7 +32,6 @@ pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
 
     // Setup the mesh manager
     renderer.add_mesh_from_obj(UV_DATA, Some("uv"))?;
-    renderer.add_mesh_from_obj(CONE_DATA, Some("cone"))?;
 
     let ico_20 = icosphere::generate(0); // 20-face icosphere for dwarf bodies
     let ico_80 = icosphere::generate(1); // 80-face icosphere for mars-like sub-earths
@@ -46,7 +44,6 @@ pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
     renderer.add_texture_from_png("res/sun.png", Some("sun"))?;
     renderer.add_texture_from_png("res/venus.png", Some("venus"))?;
     renderer.add_texture_from_png("res/jupiter.png", Some("jupiter"))?;
-    renderer.add_texture_from_png("res/europa.png", Some("europa"))?; // TODO: Don't draw craft with this man cmon
     renderer.add_texture_from_png("res/uranus.png", Some("uranus"))?;
     renderer.add_texture_from_png("res/reticle.png", Some("reticle"))?;
 

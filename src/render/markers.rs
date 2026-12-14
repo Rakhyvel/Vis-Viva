@@ -14,7 +14,7 @@ use crate::{
         scene::{is_occluded, SceneObject},
     },
     sim::{
-        bodies::{Body, SurfaceTile},
+        bodies::Body,
         docking::Docking,
         hierarchy::{Named, ParentBody},
         life_support::Station,
@@ -23,7 +23,7 @@ use crate::{
     },
 };
 
-const MARKER_RADIUS: f32 = 5.0;
+pub const MARKER_RADIUS: f32 = 5.0;
 const DOT_RADIUS: f32 = 1.0;
 const RING_GAP: f32 = 3.0;
 const RING_STROKE: f32 = 1.5;
@@ -228,7 +228,7 @@ fn shown_things(world: &World, rig: &CameraRig, selected: Option<Entity>, app: &
     // figure out which things should actually be shown
     let mut shown = vec![];
     for (entity, (world_pos, object)) in world
-        .query::<hecs::Without<(&WorldPosition, &SceneObject), &SurfaceTile>>()
+        .query::<(&WorldPosition, hecs::Or<&Body, &Craft>)>()
         .iter()
     {
         // A docked craft shows as part of its host
@@ -243,7 +243,11 @@ fn shown_things(world: &World, rig: &CameraRig, selected: Option<Entity>, app: &
         if is_occluded(world, rig.world_pos(), entity, world_pos.pos) {
             continue;
         }
-        let size = rig.apparent_radius_px(object.scale as f64, world_pos.pos, app);
+        let radius = world
+            .get::<&SceneObject>(entity)
+            // craft are too tiny to render properly
+            .map_or(0.0, |object| object.scale as f64);
+        let size = rig.apparent_radius_px(radius, world_pos.pos, app);
         shown.push(Shown {
             entity,
             at,
@@ -426,22 +430,19 @@ mod tests {
     #[test]
     fn a_small_thing_is_a_marker_only_while_its_orbit_shows() {
         let craft = Some(MarkerKind::Craft);
-        assert_eq!(
-            look(craft, true, 0.5),
-            Some(Look::Marker(MarkerKind::Craft))
-        );
-        assert_eq!(look(craft, false, 0.5), Some(Look::Dot));
-        assert_eq!(look(None, false, 0.5), Some(Look::Dot));
+        assert_eq!(look(craft, true, 0.5), Look::Marker(MarkerKind::Craft));
+        assert_eq!(look(craft, false, 0.5), Look::Dot);
+        assert_eq!(look(None, false, 0.5), Look::Dot);
     }
 
     #[test]
     fn a_thing_big_enough_to_see_shows_as_its_model() {
         assert_eq!(
             look(Some(MarkerKind::Body), true, MARKER_RADIUS + 1.0),
-            None
+            Look::Model
         );
         // With no orbit in view, a thing a few pixels across needs no dot
-        assert_eq!(look(Some(MarkerKind::Body), false, 3.0), None);
+        assert_eq!(look(Some(MarkerKind::Body), false, 3.0), Look::Model);
     }
 
     #[test]
