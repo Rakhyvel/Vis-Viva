@@ -2,7 +2,7 @@ use hecs::{Entity, World};
 
 use crate::sim::{
     docking::dock_root,
-    resources::{committed_totals, Pool, Resource},
+    resources::{committed_totals, Pool, Resource, LIMIT_SLACK_S},
 };
 
 /// A transfer between one resource pool to another
@@ -38,7 +38,8 @@ impl Transfer {
         let (from_amount, _) = committed_totals(world, self.from.host, self.from.resource);
         let (to_amount, to_capacity) = committed_totals(world, self.to.host, self.to.resource);
 
-        from_amount > self.rate && to_capacity - to_amount > self.rate
+        let slack = self.rate * LIMIT_SLACK_S;
+        from_amount > slack && to_capacity - to_amount > slack
     }
 
     /// Whether or not the transfer is still connected

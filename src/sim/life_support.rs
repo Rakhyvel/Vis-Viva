@@ -2,7 +2,9 @@ use hecs::{Entity, World};
 
 use crate::{
     astro::epoch::EphemerisTime,
-    sim::resources::{station_resource_amount_flow, station_resource_totals, Resource},
+    sim::resources::{
+        station_resource_amount_flow, station_resource_totals, Resource, LIMIT_SLACK_S,
+    },
 };
 
 pub struct Station {
@@ -55,7 +57,7 @@ fn is_depleted(world: &World, station: Entity, r: Resource, now: EphemerisTime) 
     let (stored, _) = station_resource_totals(world, station, r, now);
     let flow = station_resource_amount_flow(world, station, r);
     // Under a second of supply counts as empty, so float rounding at the stop can't delay it
-    flow < 0.0 && stored / -flow < 1.0
+    flow < 0.0 && stored / -flow < LIMIT_SLACK_S
 }
 
 pub fn check_life_support(world: &World, now: EphemerisTime) -> Vec<LifeSupportChange> {

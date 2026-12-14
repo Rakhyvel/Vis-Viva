@@ -18,6 +18,9 @@ use crate::{
     },
 };
 
+/// how near to empty or full, in seconds of flow, a pool counts as there
+pub const LIMIT_SLACK_S: f32 = 60.0;
+
 /// An uncountable, often fluid resource
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -264,8 +267,7 @@ pub fn next_reservoir_limits(
                 return None;
             };
 
-            const MIN_EVENT_SECS: f32 = 60.0;
-            if secs <= MIN_EVENT_SECS || !secs.is_finite() {
+            if secs <= LIMIT_SLACK_S || !secs.is_finite() {
                 None
             } else {
                 Some((now + EphemerisTime::from_secs(secs.into()), *r, rate))

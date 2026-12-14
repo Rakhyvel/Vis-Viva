@@ -227,7 +227,7 @@ fn shown_things(world: &World, rig: &CameraRig, selected: Option<Entity>, app: &
 
     // figure out which things should actually be shown
     let mut shown = vec![];
-    for (entity, (world_pos, object)) in world
+    for (entity, (world_pos, _object)) in world
         .query::<(&WorldPosition, hecs::Or<&Body, &Craft>)>()
         .iter()
     {

@@ -12,7 +12,7 @@ use nalgebra_glm::{vec3, vec4, DVec3, Vec2};
 use crate::{
     render::markers::MARKER_RADIUS,
     sim::{
-        bodies::{Body, Category, SurfaceTile},
+        bodies::{Body, SurfaceTile},
         hierarchy::{Landed, ParentBody},
         world_position::WorldPosition,
     },
