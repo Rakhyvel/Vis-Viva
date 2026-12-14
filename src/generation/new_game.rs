@@ -5,9 +5,14 @@ use nalgebra_glm::vec3;
 use rand::Rng;
 
 use crate::{
-    astro::{epoch::EphemerisTime, state::State, units::SUN_MU},
+    astro::{
+        epoch::EphemerisTime,
+        state::State,
+        units::{G, SUN_MU},
+    },
     generation::{lexicon::Lexicon, solar_system_gen},
     sim::{
+        atmosphere::Atmosphere,
         bodies::{Body, Category, TileMap, TileSets},
         classifier::KnownGeomes,
         docking::{next_free_port, Docking, PortHost},
@@ -84,11 +89,15 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
             station_parent = Some(planet_entity)
         }
 
-        for moon in &system.moons {
+        for (j, moon) in system.moons.iter().enumerate() {
             let name = lexicon.generate_word(10);
+            let body = match titan_test_pressure() {
+                Some(pressure) if i == starter && j == 0 => titan_like(moon.0, pressure),
+                _ => moon.0,
+            };
             let moon_entity = spawn_body(
                 &mut world,
-                moon.0,
+                body,
                 moon.1,
                 Named { name },
                 Some(ParentBody { id: planet_entity }),
@@ -299,5 +308,27 @@ fn spawn_body(
     if let Some(parent) = parent {
         world.insert_one(entity, parent).unwrap()
     }
+    if let Some(air) = Atmosphere::of(&body) {
+        world
+            .insert_one(entity, air)
+            .expect("the body literally just spawned");
+    }
     entity
+}
+
+fn titan_test_pressure() -> Option<f64> {
+    let value = std::env::var("DH_TITAN").ok()?;
+    Some(value.parse().unwrap_or(1.47))
+}
+
+fn titan_like(body: Body, pressure: f64) -> Body {
+    Body {
+        body_radius: 0.404,
+        mu: 0.0225 * G,
+        density: 1.88,
+        atmos_pressure: pressure,
+        // Titan's ground
+        temperature: 94.0,
+        ..body
+    }
 }

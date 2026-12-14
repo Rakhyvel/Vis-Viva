@@ -6,7 +6,7 @@ use nalgebra_glm::{rotate_z_vec3, DVec3, Vec3};
 
 use crate::astro::{
     epoch::EphemerisTime,
-    units::{G, HOURS_PER_YEAR, SECONDS_PER_HOUR},
+    units::{G, HOURS_PER_YEAR, LITTLE_G, SECONDS_PER_HOUR},
 };
 
 ///! Celestial bodies
@@ -76,6 +76,11 @@ impl Body {
         }
     }
 
+    /// The temperature that sunlight alone gives the body
+    pub fn equilibrium_temperature(&self) -> f64 {
+        self.temperature / greenhouse_factor(self.atmos_pressure)
+    }
+
     pub fn surface_temperature(&self, latitude: f64) -> f64 {
         // transport scales with pressure * day length^2 (Williams & Kasting 1997), calibrated on Earth
         const STEFAN_BOLTZMANN: f64 = 5.670e-8; // W m^-2 K^-4
@@ -98,6 +103,11 @@ impl Body {
         (self.temperature * emitted.powf(0.25)).max(COLDEST_SURFACE_K)
     }
 
+    /// the pull of gravity at the surface, or at the cloud tops
+    pub fn surface_gravity(&self) -> f64 {
+        LITTLE_G * self.mass() / self.body_radius.powi(2)
+    }
+
     pub fn spin_at(&self, t: EphemerisTime) -> Spin {
         assert!(self.rotation_period_hours > 0.0, "every body spins"); // flip the axis for retrograde orbit
         let hours = (t - EphemerisTime::epoch()).as_secs() / SECONDS_PER_HOUR;
@@ -111,6 +121,11 @@ impl Body {
     pub fn spin_rate(&self) -> f64 {
         TAU * HOURS_PER_YEAR / self.rotation_period_hours
     }
+}
+
+pub fn greenhouse_factor(atmos_pressure: f64) -> f64 {
+    let inv_greenhouse = (1.51 / (atmos_pressure + 1.51)).max(0.03);
+    inv_greenhouse.powf(-0.25)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

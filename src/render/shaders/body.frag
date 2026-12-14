@@ -1,7 +1,8 @@
-#version 330 core
 uniform sampler2D u_texture; // one texel for each tile, the color in rgb and the single scattering albedo in alpha
-uniform vec3 u_sun_dir;
 uniform vec3 u_camera_pos;
+uniform vec3 u_center; // the middle of the body
+uniform vec3 u_sun; // toward the sun, from the body
+uniform bool u_has_air;
 uniform float u_asymmetry;
 uniform float u_surge;
 uniform float u_surge_width;
@@ -11,8 +12,7 @@ in vec3 v_world_pos;
 in vec2 v_uv;
 out vec4 color;
 
-// How bright the sunlit side shows on screen
-const float EXPOSURE = 2.5;
+const int STEPS = 16;
 
 // How bright a spot looks as a part of a perfect white sheet that faces the sun, the same as radiance_factor in photometry.rs
 float radiance_factor(float w, float mu0, float mu, float cos_g) {
@@ -27,28 +27,37 @@ float radiance_factor(float w, float mu0, float mu, float cos_g) {
     return w / 4.0 * mu0 / (mu0 + mu) * ((1.0 + surge) * single + h0 * h - 1.0);
 }
 
-// Takes linear light to the screen, and rolls off the brightest parts
-vec3 tonemap(vec3 c) {
-    c *= EXPOSURE;
-    c = clamp((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
-    c = pow(c, vec3(1.0 / 2.2));
-    // Dither to hide the bands in smooth dark gradients
-    float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
-    return c + (n - 0.5) / 255.0;
-}
-
 void main() {
     int tile = int(v_uv.x * float(textureSize(u_texture, 0).x));
     vec4 texel = texelFetch(u_texture, ivec2(tile, 0), 0);
     float w = texel.a;
 
     vec3 n = normalize(v_normal);
-    vec3 l = normalize(u_sun_dir);
     vec3 v = normalize(u_camera_pos - v_world_pos);
-    float cos_g = clamp(dot(l, v), -1.0, 1.0);
+    float cos_g = clamp(dot(u_sun, v), -1.0, 1.0);
 
     // The color of a tile is how it looks from straight above with the sun right behind the camera
-    float shade = radiance_factor(w, dot(n, l), dot(n, v), cos_g) / radiance_factor(w, 1.0, 1.0, 1.0);
+    float shade = radiance_factor(w, dot(n, u_sun), dot(n, v), cos_g) / radiance_factor(w, 1.0, 1.0, 1.0);
     vec3 albedo = pow(texel.rgb, vec3(2.2));
-    color = vec4(tonemap(albedo * shade), 1.0);
+    if (!u_has_air) {
+        color = vec4(tonemap(albedo * shade), 1.0);
+        return;
+    }
+
+    vec3 ro = u_camera_pos - u_center;
+    vec3 rd = -v;
+    float start = max(ray_sphere(ro, rd, u_top).x, 0.0);
+    float floor_hit = ray_sphere(ro, rd, u_radius).x;
+    float end = length(v_world_pos - u_camera_pos);
+    if (floor_hit > 0.0) {
+        end = min(end, floor_hit); // deal with the fact the bodies are icospheres
+    }
+
+    // Sunlight reaches the ground through the air, and the rest of the sky lights it too
+    vec3 p = ro + rd * end;
+    vec3 ground = albedo * (shade * sun_transmittance(p, u_sun) + sky_light(p, u_sun));
+
+    vec3 trans;
+    vec3 light = PI * scatter(ro, rd, start, end, u_sun, STEPS, trans);
+    color = vec4(tonemap(light + trans * ground), 1.0);
 }

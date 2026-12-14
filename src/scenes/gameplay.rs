@@ -25,6 +25,7 @@ use crate::{
         Binding,
     },
     render::{
+        air::AirShells,
         assets::load_assets,
         camera::{camera_target, focus_point, framing_distance, BodyScale, CameraRig},
         geology::GeologyTarget,
@@ -309,12 +310,13 @@ impl Gameplay {
         selection.set_selected(station, f64::NEG_INFINITY);
 
         let body_scale = BodyScale::of(&world);
+        let air = AirShells::new(&world, &app.renderer)?;
 
         let mut retval = Self {
             sim: Sim::new(world, parts),
 
             rig: CameraRig::new(),
-            scene: SceneRenderer::new(models, &app.renderer)?,
+            scene: SceneRenderer::new(models, air, &app.renderer)?,
             picker: Picker::default(),
             markers: Markers::default(),
             body_scale,

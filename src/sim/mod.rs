@@ -20,6 +20,7 @@ use crate::{
     },
 };
 
+pub mod atmosphere;
 pub mod bodies;
 pub mod classifier;
 pub mod clock;
@@ -30,6 +31,7 @@ pub mod hierarchy;
 pub mod industry;
 pub mod life_support;
 pub mod mission;
+pub mod optics;
 pub mod parts;
 pub mod photometry;
 pub mod propulsion;

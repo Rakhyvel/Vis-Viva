@@ -1,0 +1,194 @@
+use crate::sim::atmosphere::{Atmosphere, Clouds, Gas, Haze};
+
+/// RGB of the light that a molecule of Earth's air scatters, in m^2 (Bucholtz 1995)
+const AIR_RAYLEIGH: [f64; 3] = [2.37e-31, 4.58e-31, 1.11e-30];
+/// RGB of the light that a molecule of methane soaks up, in m^2 (Karkoschka 1994)
+const METHANE_ABSORPTION: [f64; 3] = [2.2e-30, 5.6e-31, 0.0];
+const AVOGADRO: f64 = 6.022e23;
+const PASCALS_PER_BAR: f64 = 1e5;
+
+/// How the air of a body scatters and soaks up light in RGB
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Optics {
+    pub rayleigh: [f64; 3],
+    pub absorption: [f64; 3],
+    pub scale_height: f64,
+    pub haze: Option<Aerosol>,
+    pub clouds: Option<CloudTops>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aerosol {
+    /// How much a beam of the haze takes out per m
+    pub extinction: [f64; 3],
+    pub albedo: [f64; 3],
+    pub asymmetry: f64,
+    pub scale_height: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CloudTops {
+    pub albedo: [f64; 3],
+    pub cover: f64,
+}
+
+impl Optics {
+    pub fn of(air: &Atmosphere, gravity: f64) -> Self {
+        let scale_height = air.scale_height_km(gravity) * 1000.0;
+        let column_mass = air.pressure * PASCALS_PER_BAR / gravity;
+        let molecules = column_mass / (air.molar_mass() / 1000.0 / AVOGADRO);
+
+        let bottom = molecules / scale_height;
+        let strength: f64 = Gas::ALL
+            .iter()
+            .map(|&gas| air.fraction(gas) * scattering(gas))
+            .sum();
+        let methane = air.fraction(Gas::Methane);
+        Optics {
+            rayleigh: AIR_RAYLEIGH.map(|sigma| bottom * strength * sigma),
+            absorption: METHANE_ABSORPTION.map(|sigma| bottom * methane * sigma),
+            scale_height,
+            haze: aerosol(air.haze, column_mass, scale_height),
+            clouds: cloud_tops(air),
+        }
+    }
+}
+
+/// how much `gas` scatters, as a share of what a moleculre of Earth's air scatters
+fn scattering(gas: Gas) -> f64 {
+    // from the refractive index of each gas, and measured for CO2 (Sneep and Ubachs 2005)
+    match gas {
+        Gas::Hydrogen => 0.21,
+        Gas::Helium => 0.014,
+        Gas::Methane => 2.2,
+        Gas::Nitrogen => 1.0,
+        Gas::CarbonDioxide => 2.4,
+    }
+}
+
+fn aerosol(haze: Haze, column_mass: f64, gas_scale_height: f64) -> Option<Aerosol> {
+    // the air over each m^2 of Titan's ground [kg]
+    const TITAN_COLUMN_MASS: f64 = 1.467e5 / 1.352;
+
+    let (depth, albedo, asymmetry, height) = match haze {
+        Haze::None => return None,
+        // Mars between dust storms (Lemmon et al. 2015, Wolff et al. 2009, Tomasko et al. 1999)
+        Haze::Dust => ([0.5; 3], [0.97, 0.92, 0.84], 0.67, 1.0),
+        // Titan (Tomasko et al. 2008), thicker air holds up more smog for longer
+        Haze::Tholin => {
+            let share = column_mass / TITAN_COLUMN_MASS;
+            (
+                [6.1, 8.1, 12.1].map(|d| d * share),
+                [0.95, 0.90, 0.78],
+                0.65,
+                5.0,
+            )
+        }
+    };
+    let scale_height = height * gas_scale_height;
+    Some(Aerosol {
+        extinction: depth.map(|d| d / scale_height),
+        albedo,
+        asymmetry,
+        scale_height,
+    })
+}
+
+fn cloud_tops(air: &Atmosphere) -> Option<CloudTops> {
+    if air.cover == 0.0 {
+        return None;
+    }
+    let albedo = match air.clouds {
+        // deep air that sends no light back, on a giant with no clouds
+        Clouds::None => [0.0; 3],
+        // fresh ice and droplets are white
+        Clouds::Water | Clouds::Methane => [0.8; 3],
+        // Jupiter's zones and belts on average (Mallama et al. 2017)
+        Clouds::Ammonia => [0.82, 0.81, 0.66],
+        // Venus, which an unknown absorber in its clouds yellows (Mallama et al. 2017)
+        Clouds::SulfuricAcid => [0.94, 0.95, 0.91],
+        // Kepler-7b, the one hot giant whose clouds were seen (Demory et al. 2013)
+        Clouds::Silicate => [0.53; 3],
+    };
+    Some(CloudTops {
+        albedo,
+        cover: air.cover,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::atmosphere::{giant, rocky};
+
+    /// Gets the optical depth straight down through all of the air
+    fn depth(per_m: [f64; 3], scale_height: f64) -> [f64; 3] {
+        per_m.map(|b| b * scale_height)
+    }
+
+    #[test]
+    fn earth_air_scatters_a_tenth_of_green_light_and_far_more_blue_than_red() {
+        let optics = Optics::of(&rocky(255.0, 288.0, 1.013), 9.81);
+        let [red, green, blue] = depth(optics.rayleigh, optics.scale_height);
+        // Measured 0.097 at 550 nm (Bucholtz 1995)
+        assert!((0.09..0.11).contains(&green));
+        assert!(blue > 4.0 * red);
+    }
+
+    #[test]
+    fn titan_air_is_about_one_optical_depth_under_smog_that_hides_the_ground() {
+        let optics = Optics::of(&rocky(83.0, 94.0, 1.47), 1.35);
+        // About 1.1 from the PDS formula that Bazzon et al. 2014 use
+        assert!((0.9..1.3).contains(&depth(optics.rayleigh, optics.scale_height)[1]));
+        let haze = optics.haze.expect("Titan has smog");
+        let [red, green, blue] = depth(haze.extinction, haze.scale_height);
+        // Measured about 8 at 550 nm by Huygens (Tomasko et al. 2008)
+        assert!((7.0..9.0).contains(&green));
+        assert!(blue > green && green > red);
+        assert!(haze.albedo[2] < haze.albedo[0]);
+    }
+
+    #[test]
+    fn mars_dust_outweighs_its_thin_air_and_soaks_up_blue() {
+        let optics = Optics::of(&rocky(206.0, 210.0, 0.006), 3.72);
+        let gas = depth(optics.rayleigh, optics.scale_height)[1];
+        let haze = optics.haze.expect("Mars has dust");
+        assert!(depth(haze.extinction, haze.scale_height)[1] > 100.0 * gas);
+        assert!(haze.albedo[2] < haze.albedo[0]);
+    }
+
+    #[test]
+    fn neptune_methane_soaks_up_red_while_its_hydrogen_scatters_blue() {
+        let optics = Optics::of(&giant(47.0, 17.1), 11.15);
+        let [red_absorbed, _, blue_absorbed] = depth(optics.absorption, optics.scale_height);
+        let [red_scattered, _, blue_scattered] = depth(optics.rayleigh, optics.scale_height);
+        assert!(red_absorbed > red_scattered);
+        assert_eq!(blue_absorbed, 0.0);
+        assert!(blue_scattered > 4.0 * red_scattered);
+    }
+
+    #[test]
+    fn jupiter_holds_too_little_methane_to_color_it() {
+        let optics = Optics::of(&giant(112.0, 317.8), 24.8);
+        assert!(depth(optics.absorption, optics.scale_height)[0] < 0.01);
+    }
+
+    #[test]
+    fn venus_clouds_hide_the_ground_under_little_air() {
+        let optics = Optics::of(&rocky(300.0, 737.0, 92.0), 8.87);
+        assert_eq!(optics.clouds.expect("Venus is under cloud").cover, 1.0);
+        assert!(depth(optics.rayleigh, optics.scale_height)[1] < 0.02);
+    }
+
+    #[test]
+    fn the_ground_shows_through_clear_air_but_a_giant_has_none_to_show() {
+        assert!(Optics::of(&rocky(206.0, 210.0, 0.006), 3.72)
+            .clouds
+            .is_none());
+        let earth = Optics::of(&rocky(255.0, 288.0, 1.013), 9.81);
+        assert!(earth.clouds.expect("Earth has clouds").cover < 1.0);
+        let clear = Optics::of(&giant(600.0, 317.8), 24.8);
+        let floor = clear.clouds.expect("a giant has no ground");
+        assert_eq!((floor.cover, floor.albedo), (1.0, [0.0; 3]));
+    }
+}

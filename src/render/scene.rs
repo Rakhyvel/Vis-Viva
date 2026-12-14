@@ -15,6 +15,7 @@ use nalgebra_glm::{vec3, vec4, DVec3, Mat4, Vec3};
 
 use crate::{
     render::{
+        air::AirShells,
         camera::CameraRig,
         geology::{GeologyOverlay, GeologyTarget},
         starbox::Starbox,
@@ -32,6 +33,7 @@ pub struct SceneRenderer {
     models: ModelSet<Entity>,
     starbox: Starbox,
     geology: GeologyOverlay,
+    air: AirShells,
 }
 
 /// Marks an entity that has a model in the `ModelSet`
@@ -42,12 +44,17 @@ pub struct SceneObject {
 }
 
 impl SceneRenderer {
-    pub fn new(models: ModelSet<Entity>, renderer: &RenderContext) -> Result<Self, Error> {
+    pub fn new(
+        models: ModelSet<Entity>,
+        air: AirShells,
+        renderer: &RenderContext,
+    ) -> Result<Self, Error> {
         Ok(Self {
             light: DirectionalLight::new(vec3(0.0, 0.0, 1.0), 2048)?,
             models,
             starbox: Starbox::new(renderer, 9000, vec3(1.0, 2.0, 4.0), 0.4)?,
             geology: GeologyOverlay::new(renderer)?,
+            air,
         })
     }
 
@@ -63,7 +70,15 @@ impl SceneRenderer {
 
         app.renderer.clear(vec4(0.01, 0.01, 0.01, 1.0));
         self.starbox.draw(&app.renderer);
-        self.models.draw(&app.renderer);
+
+        let origin = rig.origin();
+        let world: &World = world;
+        let air = &self.air;
+        self.models.draw_with(&app.renderer, |entity, model| {
+            air.prepare_ground(world, entity, model, origin, &app.renderer);
+        });
+
+        self.air.draw(world, rig.origin(), &app.renderer);
         if let Some(model) = self.geology.body().and_then(|body| self.models.get(body)) {
             self.geology.draw(&app.renderer, model);
         }

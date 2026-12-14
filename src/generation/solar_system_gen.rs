@@ -8,7 +8,7 @@ use crate::{
         state::State,
         units::{EARTH_MASSES_PER_SUN_MASS, EARTH_RADII_PER_AU, G, HOURS_PER_YEAR, SUN_MU},
     },
-    sim::bodies::{Body, Category},
+    sim::bodies::{greenhouse_factor, Body, Category},
 };
 
 const DENSITY_IRON_G_CM3: f64 = 7.8;
@@ -452,8 +452,7 @@ fn sample_atmos_pressure(
 }
 
 fn apply_greenhouse(t_eq: f64, atmos_pressure: f64) -> f64 {
-    let inv_greenhouse = (1.51 / (atmos_pressure + 1.51)).max(0.03);
-    t_eq / inv_greenhouse.powf(0.25)
+    t_eq * greenhouse_factor(atmos_pressure)
 }
 
 fn compute_spacing(rng: &mut impl Rng, orbital_radius_au: f64, radius: f64) -> f64 {

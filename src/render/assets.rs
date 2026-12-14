@@ -17,7 +17,11 @@ pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
     )?;
     let body = renderer.add_program_from_source(
         include_str!("shaders/body.vert"),
-        include_str!("shaders/body.frag"),
+        glsl!(
+            "shaders/tonemap.glsl",
+            "shaders/air.glsl",
+            "shaders/body.frag"
+        ),
         Some("body"),
     )?;
     renderer
