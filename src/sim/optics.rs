@@ -30,6 +30,7 @@ pub struct Aerosol {
 pub struct CloudTops {
     pub albedo: [f64; 3],
     pub cover: f64,
+    pub contrast: [f64; 3],
 }
 
 impl Optics {
@@ -51,6 +52,43 @@ impl Optics {
             haze: aerosol(air.haze, column_mass, scale_height),
             clouds: cloud_tops(air),
         }
+    }
+
+    pub fn reflectance(&self, floor: [f64; 3]) -> [f64; 3] {
+        std::array::from_fn(|c| {
+            let gas_scattered = self.rayleigh[c] * self.scale_height;
+            let gas_absorbed = self.absorption[c] * self.scale_height;
+            let (haze_scattered, haze_absorbed, haze_g) =
+                self.haze.map_or((0.0, 0.0, 0.0), |haze| {
+                    let depth = haze.extinction[c] * haze.scale_height;
+                    (
+                        depth * haze.albedo[c],
+                        depth * (1.0 - haze.albedo[c]),
+                        haze.asymmetry,
+                    )
+                });
+            let scattered = gas_scattered + haze_scattered;
+            let depth = scattered + gas_absorbed + haze_absorbed;
+            if depth == 0.0 {
+                return floor[c];
+            }
+
+            let asymetry = if scattered > 0.0 {
+                // haze is asymmetrical
+                haze_scattered * haze_g / scattered
+            } else {
+                // gas scatters symetrically
+                0.0
+            };
+            slab(depth, scattered / depth, asymetry, floor[c])
+        })
+    }
+
+    /// Get the color of the ground, mixed with the color of the clouds, if any
+    pub fn floor_under(&self, ground: [f64; 3]) -> [f64; 3] {
+        self.clouds.map_or(ground, |tops| {
+            std::array::from_fn(|c| ground[c] + (tops.albedo[c] - ground[c]) * tops.cover)
+        })
     }
 }
 
@@ -98,22 +136,40 @@ fn cloud_tops(air: &Atmosphere) -> Option<CloudTops> {
     if air.cover == 0.0 {
         return None;
     }
-    let albedo = match air.clouds {
+    let (albedo, contrast) = match air.clouds {
         // deep air that sends no light back, on a giant with no clouds
-        Clouds::None => [0.0; 3],
-        // fresh ice and droplets are white
-        Clouds::Water | Clouds::Methane => [0.8; 3],
-        // Jupiter's zones and belts on average (Mallama et al. 2017)
-        Clouds::Ammonia => [0.82, 0.81, 0.66],
-        // Venus, which an unknown absorber in its clouds yellows (Mallama et al. 2017)
-        Clouds::SulfuricAcid => [0.94, 0.95, 0.91],
+        Clouds::None => ([0.0; 3], [0.0; 3]),
+        // fresh ice and droplets are white, and warm giants band them a little
+        Clouds::Water => ([0.8; 3], [0.08; 3]),
+        // the ice giants are nearly featureless
+        Clouds::Methane => ([0.8; 3], [0.03; 3]),
+        // Jupiter's zones and belts on average (Mallama et al. 2017), with brown belts that soak up blue the most
+        Clouds::Ammonia => ([0.82, 0.81, 0.66], [0.12, 0.15, 0.25]),
+        // Venus, which an unknown absorber in its clouds yellows, shows no bands to the eye (Mallama et al. 2017)
+        Clouds::SulfuricAcid => ([0.94, 0.95, 0.91], [0.0; 3]),
         // Kepler-7b, the one hot giant whose clouds were seen (Demory et al. 2013)
-        Clouds::Silicate => [0.53; 3],
+        Clouds::Silicate => ([0.53; 3], [0.05; 3]),
     };
     Some(CloudTops {
         albedo,
         cover: air.cover,
+        contrast,
     })
+}
+
+/// How much of the light falling on a layer of `depth` comes back up (Toon et al. 1989)
+fn slab(depth: f64, albedo: f64, asymmetry: f64, floor: f64) -> f64 {
+    let g1 = 2.0 - albedo * (1.0 + asymmetry);
+    let g2 = albedo * (1.0 - asymmetry);
+    let k = (g1 * g1 - g2 * g2).max(0.0).sqrt();
+    // past this the layer is basically endless, and cosh would overflow anyways
+    let kt = (k * depth).min(50.0);
+
+    let sinh_over_k = if k > 1e-9 { kt.sinh() / k } else { depth };
+    let below = kt.cosh() + g1 * sinh_over_k;
+    let reflected = g2 * sinh_over_k / below;
+    let through = 1.0 / below;
+    reflected + through * through * floor / (1.0 - reflected * floor)
 }
 
 #[cfg(test)]

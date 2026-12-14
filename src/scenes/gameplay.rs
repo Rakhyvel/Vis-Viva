@@ -28,8 +28,9 @@ use crate::{
         air::AirShells,
         assets::load_assets,
         camera::{camera_target, focus_point, framing_distance, BodyScale, CameraRig},
+        exposure::Exposure,
         geology::GeologyTarget,
-        markers::Markers,
+        markers::{focus_body, Markers},
         orbit_lines::{redraw_orbit, replace_line_path, spawn_body_orbit_line, style_orbit_lines},
         picking::Picker,
         scene::{attach_body_model, SceneRenderer},
@@ -57,6 +58,8 @@ pub struct Gameplay {
     picker: Picker,
     markers: Markers,
     body_scale: BodyScale,
+
+    exposure: Exposure,
 
     footer: Footer,
     gui: Anchor<CommandMessages>,
@@ -263,7 +266,17 @@ impl Scene for Gameplay {
         let font = app.renderer.get_font_id_from_name("font").unwrap();
         app.renderer.set_font(font);
 
-        self.scene.render(self.sim.world_mut(), &self.rig, app);
+        let focus = self
+            .selection
+            .selected_entity()
+            .and_then(|selected| focus_body(self.sim.world(), selected));
+        let progress = self.rig.swoosh_progress(app.seconds as f64);
+        let exposure = self
+            .exposure
+            .update(focus, self.selection.changed_at, progress);
+
+        self.scene
+            .render(self.sim.world_mut(), &self.rig, exposure, app);
         self.markers.render(app);
         self.picker.render(self.sim.world(), &self.rig, app);
 
@@ -312,6 +325,8 @@ impl Gameplay {
         let body_scale = BodyScale::of(&world);
         let air = AirShells::new(&world, &app.renderer)?;
 
+        let exposure = Exposure::new(&world);
+
         let mut retval = Self {
             sim: Sim::new(world, parts),
 
@@ -320,6 +335,8 @@ impl Gameplay {
             picker: Picker::default(),
             markers: Markers::default(),
             body_scale,
+
+            exposure,
 
             selection,
 

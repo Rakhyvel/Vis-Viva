@@ -42,7 +42,7 @@ pub fn transfer_porkchop(
         target_mass,
         parent_mass,
     );
-    let target_peri = (target_body_radius * 1.2).min(soi_radius * 0.5);
+    let target_peri = (target_body_radius * 1.5).min(soi_radius * 0.5);
 
     let chop = Porkchop::compute(w, depart_steps, tof_steps, |et, tof| {
         let craft = craft_state.propagate(et, mu).ok()?;

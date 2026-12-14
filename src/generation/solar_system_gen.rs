@@ -125,7 +125,7 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
                 rng,
                 orbital_radius_au,
                 PLANET_MASS_CATEGORIES,
-                Some(3.9),
+                Some(4.0),
                 None,
                 None,
                 1.0,

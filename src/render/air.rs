@@ -21,7 +21,8 @@ use crate::{
     sim::{
         atmosphere::Atmosphere,
         bodies::{Body, Spin, TileMap},
-        optics::{Aerosol, Optics},
+        optics::{Aerosol, CloudTops, Optics},
+        weather,
         world_position::WorldPosition,
     },
 };
@@ -41,7 +42,7 @@ const TOP_SCALE_HEIGHTS: f64 = 14.0;
 /// how much bigger than the top of the air the shell mesh is, so its flat faces do not cut into the air
 const MESH_SLACK: f64 = 1.05;
 /// Gives a stand-in albedo for the ground, for the light that it bounces back up into the air
-const ROCK: [f64; 3] = [0.15; 3];
+pub(crate) const ROCK: [f64; 3] = [0.15; 3];
 
 /// The air of one body and its lookups
 struct Shell {
@@ -58,10 +59,17 @@ struct Shell {
     multiple: RenderTarget,
     sky_light: RenderTarget,
     ground: Option<TextureId>,
+
+    /// how many bands lie between the poles
+    bands: f64,
+    /// how many cells the air turns over in between the equator and a pole
+    cells: f64,
+    seed: Vec3,
 }
 
 impl Shell {
     fn new(
+        entity: Entity,
         body: &Body,
         air: &Atmosphere,
         ground: Option<TextureId>,
@@ -84,6 +92,13 @@ impl Shell {
             )?,
             sky_light: renderer.create_render_target_with(SKY_LIGHT_SIZE, 1, TargetFormat::Hdr)?,
             ground,
+            bands: weather::jets(
+                body.equilibrium_temperature(),
+                body.rotation_period_hours,
+                body.body_radius,
+            ),
+            cells: weather::cells(body.rotation_period_hours, body.body_radius),
+            seed: seed_of(entity),
         })
     }
 }
@@ -109,6 +124,8 @@ impl AirShells {
             glsl!(
                 "shaders/tonemap.glsl",
                 "shaders/air.glsl",
+                "shaders/noise.glsl",
+                "shaders/clouds.glsl",
                 "shaders/shell.frag"
             ),
             None,
@@ -148,7 +165,7 @@ impl AirShells {
                     .entry(tiles.tris.len())
                     .or_insert_with(|| ground_texture(&tiles.tris, renderer))
             });
-            let shell = Shell::new(body, air, ground, renderer)?;
+            let shell = Shell::new(entity, body, air, ground, renderer)?;
             // the multiple scattering is worked out from the transmittance
             bake(
                 renderer,
@@ -240,6 +257,12 @@ impl AirShells {
             bind(renderer, self.ground_program, shell);
         }
     }
+
+    pub fn set_exposure(&self, renderer: &RenderContext, exposure: f32) {
+        for program in [self.program, self.ground_program] {
+            renderer.uniform(program, "u_exposure").set_f32(exposure);
+        }
+    }
 }
 
 /// Set where the body at `pos` is from the camera, how far it has turned, and which way its sun is
@@ -320,13 +343,20 @@ fn top_of(optics: &Optics, radius: f64) -> f64 {
     radius + TOP_SCALE_HEIGHTS * tallest / METERS_PER_EARTH_RADIUS
 }
 
-/// Get the albedo that the air sits on, and whether it hides what is under it
+/// Get the color of the clouds and surface
 fn floor_of(optics: &Optics, tiled: bool) -> ([f64; 3], bool) {
-    match optics.clouds {
-        Some(tops) if tops.cover == 1.0 => (tops.albedo, true),
-        // tiles draw their own ground, and patchy clouds come later
-        _ => (ROCK, !tiled),
-    }
+    let hidden = optics.clouds.is_some_and(|tops| tops.cover == 1.0);
+    (optics.floor_under(ROCK), hidden || !tiled)
+}
+
+/// Get a seed for the weather, given the entity
+fn seed_of(entity: Entity) -> Vec3 {
+    let h = entity.to_bits().get().wrapping_mul(0x9E37_79B9_7F4A_7C15); // idk where this comes from
+    Vec3::new(
+        (h & 0x3FF) as f32,
+        ((h >> 10) & 0x3FF) as f32,
+        ((h >> 20) & 0x3FF) as f32,
+    )
 }
 
 /// Set the air uniforms of `program` to the air of `shell`, in Earth radii
@@ -354,6 +384,22 @@ fn upload(renderer: &RenderContext, program: ProgramId, shell: &Shell) {
     set_f32("u_haze_g", haze.asymmetry);
     set_f32("u_haze_height", haze.scale_height / er);
     set_vec3("u_floor", to_vec3(shell.floor, 1.0));
+
+    let tops = optics
+        .clouds
+        // hey jimmy give me a pie with nuthin' on it
+        .unwrap_or(CloudTops {
+            // nuthin'?!
+            albedo: [0.0; 3],
+            cover: 0.0,
+            contrast: [0.0; 3],
+        });
+    set_vec3("u_cloud", to_vec3(tops.albedo, 1.0));
+    set_f32("u_cover", tops.cover);
+    set_vec3("u_contrast", to_vec3(tops.contrast, 1.0));
+    set_f32("u_bands", shell.bands);
+    set_f32("u_cells", shell.cells);
+    set_vec3("u_seed", shell.seed);
 }
 
 /// Draw `program` into `target` once, for the air of `shell`

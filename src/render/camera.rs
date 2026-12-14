@@ -184,6 +184,10 @@ impl CameraRig {
             app.renderer.viewport(),
         )
     }
+
+    pub fn swoosh_progress(&self, app_seconds: f64) -> f64 {
+        ease_in_out(((app_seconds - self.transition_start) / self.swoosh_seconds).clamp(0.0, 1.0))
+    }
 }
 
 pub fn focus_point(world: &World, selected: Option<Entity>) -> Option<DVec3> {

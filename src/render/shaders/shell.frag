@@ -11,6 +11,8 @@ const int STEPS = 24;
 void main() {
     vec3 ro = u_camera_pos - u_center;
     vec3 rd = normalize(v_world_pos - u_camera_pos);
+    float pixel = length(fwidth(rd));
+
     // reject non-far side
     bool far_side = !u_opaque_floor || length(ro) < u_top;
     if (gl_FrontFacing == far_side) discard;
@@ -25,11 +27,13 @@ void main() {
     // sunlight of pi makes a white sheet facing the sun come out at 1
     vec3 trans;
     vec3 light = PI * scatter(ro, rd, start, end, u_sun, STEPS, trans);
-    if (hits_floor && u_opaque_floor) {
+    if (hits_floor && u_opaque_floor) { // opaque
         vec3 p = ro + rd * end;
-        float lit = max(dot(normalize(p), u_sun), 0.0);
+        vec3 n = normalize(p);
+        float lit = max(dot(n, u_sun), 0.0);
+        float footprint = pixel * end / u_radius / max(dot(n, -rd), 0.1);
         // give the decks some love
-        light += trans * u_floor * (lit * sun_transmittance(p, u_sun) + sky_light(p, u_sun));
+        light += trans * floor_color(p, ROCK, footprint) * (lit * sun_transmittance(p, u_sun) + sky_light(p, u_sun));
         color = vec4(tonemap(light), 1.0);
     } else {
         // premultiplied, so the air adds its light and lets through the rest

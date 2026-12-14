@@ -8,6 +8,7 @@ macro_rules! glsl {
 pub mod air;
 pub mod assets;
 pub mod camera;
+pub mod exposure;
 pub mod geology;
 pub mod icosphere;
 pub mod markers;

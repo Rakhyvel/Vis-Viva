@@ -46,7 +46,14 @@ void main() {
 
     // Sunlight reaches the ground through the air, and the rest of the sky lights it too
     vec3 p = v_world_pos - u_center;
-    vec3 ground = albedo * (shade * sun_transmittance(p, u_sun) + sky_light(p, u_sun));
+    vec3 sun_t = sun_transmittance(p, u_sun);
+    vec3 sky = sky_light(p, u_sun);
+    vec3 ground = albedo * (shade * sun_t + sky);
+
+    // patchy clouds hide some of the ground, lit like a deck
+    float lit = max(dot(normalize(p), u_sun), 0.0);
+    vec3 clouds = u_cloud * (lit * sun_t + sky);
+    vec3 below = mix(ground, clouds, cloudiness(p));
 
     // The light off the ground comes back up through the air, which follows the tiles all the way down
     vec3 ro = u_camera_pos - u_center;
@@ -54,5 +61,5 @@ void main() {
     float end = length(v_world_pos - u_camera_pos);
     vec3 trans;
     vec3 light = PI * scatter(ro, -v, start, end, u_sun, STEPS, trans);
-    color = vec4(tonemap(light + trans * ground), 1.0);
+    color = vec4(tonemap(light + trans * below), 1.0);
 }

@@ -270,7 +270,7 @@ fn shown_things(world: &World, rig: &CameraRig, selected: Option<Entity>, app: &
 }
 
 /// get which body is actually focused given what's selected
-fn focus_body(world: &World, selected: Entity) -> Option<Entity> {
+pub fn focus_body(world: &World, selected: Entity) -> Option<Entity> {
     let target = camera_target(world, selected);
     if world.get::<&Body>(target).is_ok() {
         Some(target)

@@ -38,6 +38,7 @@ pub mod propulsion;
 pub mod resources;
 pub mod sensor;
 pub mod transfer;
+pub mod weather;
 pub mod world_position;
 
 pub struct Sim {

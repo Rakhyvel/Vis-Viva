@@ -20,6 +20,8 @@ pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
         glsl!(
             "shaders/tonemap.glsl",
             "shaders/air.glsl",
+            "shaders/noise.glsl",
+            "shaders/clouds.glsl",
             "shaders/body.frag"
         ),
         Some("body"),

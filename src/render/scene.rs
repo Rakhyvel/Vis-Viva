@@ -59,8 +59,9 @@ impl SceneRenderer {
     }
 
     /// Draw that splish yo
-    pub fn render(&mut self, world: &mut World, rig: &CameraRig, app: &App) {
+    pub fn render(&mut self, world: &mut World, rig: &CameraRig, exposure: f32, app: &App) {
         app.renderer.set_camera(*rig.camera());
+        self.air.set_exposure(&app.renderer, exposure);
 
         let to_sun = rig.origin().relative(DVec3::zeros()); // the sun is at the world origin
         self.light.cascades.set_direction(to_sun.normalize());
@@ -214,7 +215,7 @@ fn geome_texture(geomes: &TrueGeomes, renderer: &RenderContext) -> TextureId {
 }
 
 /// Roughly what a tile looks like from orbit
-fn geome_color(stack: GeomeStack) -> [u8; 3] {
+pub(crate) fn geome_color(stack: GeomeStack) -> [u8; 3] {
     const SPACE_WEATHERED: [u8; 3] = [110, 100, 90];
     let crust = match stack.crust {
         CrustGeome::Ice => [175, 205, 230],
