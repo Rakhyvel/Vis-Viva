@@ -37,7 +37,7 @@ impl Optics {
     pub fn of(air: &Atmosphere, gravity: f64) -> Self {
         let scale_height = air.scale_height_km(gravity) * 1000.0;
         let column_mass = air.pressure * PASCALS_PER_BAR / gravity;
-        let molecules = column_mass / (air.molar_mass() / 1000.0 / AVOGADRO);
+        let molecules = column(air, gravity);
 
         let bottom = molecules / scale_height;
         let strength: f64 = Gas::ALL
@@ -101,6 +101,7 @@ fn scattering(gas: Gas) -> f64 {
         Gas::Methane => 2.2,
         Gas::Nitrogen => 1.0,
         Gas::CarbonDioxide => 2.4,
+        Gas::Water => 0.75,
     }
 }
 
@@ -170,6 +171,86 @@ fn slab(depth: f64, albedo: f64, asymmetry: f64, floor: f64) -> f64 {
     let reflected = g2 * sinh_over_k / below;
     let through = 1.0 / below;
     reflected + through * through * floor / (1.0 - reflected * floor)
+}
+
+fn column(air: &Atmosphere, gravity: f64) -> f64 {
+    let column_mass = air.pressure * PASCALS_PER_BAR / gravity;
+    column_mass / (air.molar_mass() / 1000.0 / AVOGADRO)
+}
+
+/// What air does to IR readings, in its bands of 1, 1.5, and 3 micrometers
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Infrared {
+    /// how much gas soaks up straight down through all the air, as an optical depth
+    pub gas: [f64; 3],
+    /// how much haze hides the ground straight down, as an optical depth - forward scatter
+    pub haze: [f64; 3],
+}
+
+impl Infrared {
+    pub const CLEAR: Infrared = Infrared {
+        gas: [0.0; 3],
+        haze: [0.0; 3],
+    };
+
+    pub fn of(air: &Atmosphere, gravity: f64) -> Self {
+        const IR_HAZE_ALBEDO: f64 = 0.95;
+
+        let optics = Optics::of(air, gravity);
+        let molecules = column(air, gravity);
+        let gas = std::array::from_fn(|band| {
+            Gas::ALL
+                .iter()
+                .map(|&gas| molecules * air.fraction(gas) * ir_absorption(gas)[band])
+                .sum()
+        });
+        let haze = if optics.clouds.is_some_and(|tops| tops.cover == 1.0) {
+            // too many clouds, can't see the ground at all
+            [f64::INFINITY; 3]
+        } else {
+            optics.haze.map_or([0.0; 3], |aerosol| {
+                let green = aerosol.extinction[1] * aerosol.scale_height;
+                // light that the haze scatters forward still carries the bands of the ground (van de Hulst 1980)
+                let hiding = 1.0 - IR_HAZE_ALBEDO * aerosol.asymmetry;
+                ir_haze(air.haze).map(|share| green * share * hiding)
+            })
+        };
+        Infrared { gas, haze }
+    }
+
+    pub fn through(&self, depths: &[f64], airmass: f64) -> Vec<f64> {
+        depths
+            .iter()
+            .zip(self.gas)
+            .zip(self.haze)
+            .map(|((depth, gas), haze)| {
+                // how much light came from the ground
+                let ground = (-haze * airmass).exp();
+                // roundtrip how much light the gas soaks up
+                let kept = (-gas * airmass).exp();
+                ground * (1.0 - (1.0 - depth) * kept)
+            })
+            .collect()
+    }
+}
+
+fn ir_absorption(gas: Gas) -> [f64; 3] {
+    match gas {
+        Gas::CarbonDioxide => [0.0, 1.2e-29, 2.1e-28], // from OMEGA and CRISM
+        Gas::Water => [7.2e-29, 3.0e-28, 1.3e-27],
+        Gas::Methane => [2.9e-30, 6.7e-30, 9.6e-30], // from Cassini VIMS
+
+        Gas::Hydrogen | Gas::Helium | Gas::Nitrogen => [0.0; 3], // no bands at these wavelengths
+    }
+}
+
+/// how thicc the haze is in each band of IR
+fn ir_haze(haze: Haze) -> [f64; 3] {
+    match haze {
+        Haze::None => [0.0; 3],
+        Haze::Dust => [1.0, 0.9, 0.6],       // (Wolff et al. 2009)
+        Haze::Tholin => [0.36, 0.20, 0.074], // (Tomasko et al. 2008)
+    }
 }
 
 #[cfg(test)]
@@ -246,5 +327,44 @@ mod tests {
         let clear = Optics::of(&giant(600.0, 317.8), 24.8);
         let floor = clear.clouds.expect("a giant has no ground");
         assert_eq!((floor.cover, floor.albedo), (1.0, [0.0; 3]));
+    }
+
+    #[test]
+    fn clear_air_leaves_the_readings_as_they_are() {
+        let depths = [0.15, 0.0, 0.02];
+        let read = Infrared::CLEAR.through(&depths, 2.0);
+        assert!(read.iter().zip(depths).all(|(a, b)| (a - b).abs() < 1e-12));
+    }
+
+    #[test]
+    fn mars_air_makes_mafic_crust_read_a_deeper_3_micrometer_band_than_bare_silicate() {
+        let air = Infrared::of(&rocky(206.0, 210.0, 0.006), 3.72);
+        let mafic = air.through(&[0.15, 0.0, 0.02], 2.0);
+        // bare fresh silicate shows 0.3 at 3 micrometers
+        assert!(mafic[2] > 0.3);
+        // and the dust makes the iron band shallower
+        assert!(mafic[0] < 0.15);
+    }
+
+    #[test]
+    fn earth_air_hides_the_grounds_3_micrometer_band() {
+        let air = Infrared::of(&rocky(255.0, 288.0, 1.013), 9.81);
+        let bare = air.through(&[0.0; 3], 2.0)[2];
+        let ice = air.through(&[0.0, 0.5, 0.9], 2.0)[2];
+        assert!((ice - bare).abs() < 0.02);
+    }
+
+    #[test]
+    fn titan_smog_leaves_only_a_faint_trace_of_the_ground_in_its_window_at_1_5_micrometers() {
+        let air = Infrared::of(&rocky(83.0, 94.0, 1.47), 1.35);
+        let ice = air.through(&[0.0, 0.5, 0.9], 2.0)[1];
+        let rock = air.through(&[0.15, 0.0, 0.02], 2.0)[1];
+        assert!(ice > rock && ice - rock < 0.05);
+    }
+
+    #[test]
+    fn a_longer_path_through_the_air_reads_deeper_gas_bands() {
+        let air = Infrared::of(&rocky(255.0, 288.0, 1.013), 9.81);
+        assert!(air.through(&[0.0; 3], 6.0)[1] > air.through(&[0.0; 3], 2.0)[1]);
     }
 }

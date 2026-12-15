@@ -313,6 +313,7 @@ mod tests {
         let tile = TileObservation {
             mean,
             weight: passes * PASS,
+            airmass: 2.0,
         };
         Observations(HashMap::from([(Instrument::IrSpectrometer, vec![tile])]))
     }

@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
+    path,
 };
 
 use hecs::{Entity, World};
@@ -11,10 +12,12 @@ use rand_distr::StandardNormal;
 use crate::{
     astro::{epoch::EphemerisTime, state::State},
     sim::{
+        atmosphere::Atmosphere,
         bodies::{Body, Category, TileMap},
         docking::{dock_root, Docking},
         geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
         hierarchy::ParentBody,
+        optics::Infrared,
         photometry::{normal_albedo, radiance_factor, Geometry},
         resources::power_factor,
         world_position::WorldPosition,
@@ -75,17 +78,20 @@ pub enum Pixel {
 pub struct TileObservation {
     pub mean: Vec<f64>,
     pub weight: f64,
+    pub airmass: f64,
 }
 
 impl TileObservation {
     /// Adds a reading to the observation
-    fn add(&mut self, reading: &[f64], weight: f64) {
+    fn add(&mut self, reading: &[f64], weight: f64, airmass: f64) {
         // The mean is empty before the first reading
         self.mean.resize(reading.len(), 0.0);
         self.weight += weight;
+        let share = weight / self.weight;
         for (mean, z) in self.mean.iter_mut().zip(reading) {
-            *mean += weight / self.weight * (z - *mean);
+            *mean += share * (z - *mean);
         }
+        self.airmass += share * (airmass - self.airmass)
     }
 }
 
@@ -295,11 +301,15 @@ fn observe(
     let geomes = world
         .get::<&TrueGeomes>(body)
         .expect("every body has TrueGeomes");
+    let air = air_of(world, body);
     // Map each observed tile to the light it sends from its share of the pixels hitting the body
-    let mut footprint: HashMap<u32, f64> = HashMap::new();
+    let mut footprint: HashMap<u32, (f64, f64)> = HashMap::new();
     for (tile, geometry) in &seen {
         let w = geomes.0[*tile as usize].single_scattering_albedo();
-        *footprint.entry(*tile).or_insert(0.0) += radiance_factor(w, *geometry) / seen.len() as f64;
+        let light = radiance_factor(w, *geometry);
+        let (sum, paths) = footprint.entry(*tile).or_insert((0.0, 0.0));
+        *sum += light;
+        *paths += light * airmass(*geometry);
     }
 
     let mut observations = world
@@ -309,7 +319,7 @@ fn observe(
         .0
         .entry(instrument)
         .or_insert_with(|| vec![TileObservation::default(); geomes.0.len()]);
-    for (tile, light) in footprint {
+    for (tile, (light, paths)) in footprint {
         let stack = &geomes.0[tile as usize];
         // A full sample would see the whole footprint from straight above, with the sun right behind the sensor
         let weight = light / normal_albedo(stack.single_scattering_albedo());
@@ -317,8 +327,12 @@ fn observe(
             // a tile in the dark sends no light to read
             continue;
         }
-        let z = reading(instrument, body, tile, stack, weight, rng);
-        tiles[tile as usize].add(&z, weight);
+        let path = AirPath {
+            air,
+            airmass: paths / light,
+        };
+        let z = reading(instrument, body, tile, stack, weight, path, rng);
+        tiles[tile as usize].add(&z, weight, path.airmass);
     }
 }
 
@@ -384,6 +398,28 @@ fn ir_signature(stack: &GeomeStack) -> Vec<Band> {
         .into()
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct AirPath {
+    pub air: Infrared,
+    pub airmass: f64,
+}
+
+pub fn airmass(geometry: Geometry) -> f64 {
+    const STEEPEST: f64 = 0.1;
+    1.0 / geometry.cos_incidence.max(STEEPEST) + 1.0 / geometry.cos_emission.max(STEEPEST)
+}
+
+fn air_of(world: &World, body: Entity) -> Infrared {
+    let Ok(air) = world.get::<&Atmosphere>(body) else {
+        return Infrared::CLEAR;
+    };
+    let gravity = world
+        .get::<&Body>(body)
+        .expect("only bodies have air")
+        .surface_gravity();
+    Infrared::of(&air, gravity)
+}
+
 /// One reading of `instrument` from `tile` of `body`, from a smaple that gives the tile `weight`
 pub fn reading(
     instrument: Instrument,
@@ -391,6 +427,7 @@ pub fn reading(
     tile: u32,
     stack: &GeomeStack,
     weight: f64,
+    path: AirPath,
     rng: &mut impl Rng,
 ) -> Vec<f64> {
     // Give each tile a fixed difference from the mean of its geome
@@ -401,14 +438,21 @@ pub fn reading(
 
     // Give more noise to a tile that sends less light to the sensor
     let noise = instrument.noise() / weight.sqrt();
-
-    instrument
+    let ground: Vec<f64> = instrument
         .signature(stack)
         .iter()
         .map(|band| {
             let v: f64 = tile_rng.sample(StandardNormal);
+            band.mean + band.sigma * v
+        })
+        .collect();
+    // add noise for atmosphere in between ground and sensor
+    path.air
+        .through(&ground, path.airmass)
+        .into_iter()
+        .map(|depth| {
             let e: f64 = rng.sample(StandardNormal);
-            band.mean + band.sigma * v + noise * e
+            depth + noise * e
         })
         .collect()
 }
@@ -562,7 +606,11 @@ mod tests {
             CrustGeome::Mafic,
             MantleGeome::Rock,
         );
-        reading(IR, Entity::DANGLING, tile, &fresh_mare, weight, rng)
+        let clear = AirPath {
+            air: Infrared::CLEAR,
+            airmass: 2.0,
+        };
+        reading(IR, Entity::DANGLING, tile, &fresh_mare, weight, clear, rng)
     }
 
     #[test]
@@ -590,11 +638,12 @@ mod tests {
     #[test]
     fn a_tile_observation_is_the_weighted_mean_of_its_readings() {
         let mut tile = TileObservation::default();
-        tile.add(&[1.0, 10.0], 1.0);
-        tile.add(&[4.0, 40.0], 0.5);
+        tile.add(&[1.0, 10.0], 1.0, 2.0);
+        tile.add(&[4.0, 40.0], 0.5, 3.0);
         assert_eq!(tile.weight, 1.5);
         assert!((tile.mean[0] - 2.0).abs() < 1e-12);
         assert!((tile.mean[1] - 20.0).abs() < 1e-12);
+        assert!((tile.airmass - 3.0).abs() < 1e-12);
     }
 
     #[test]
@@ -604,6 +653,7 @@ mod tests {
         let observations = world.get::<&Observations>(body).unwrap();
         for tile in observations.0[&IR].iter().filter(|tile| tile.weight > 0.0) {
             assert_eq!(tile.mean.len(), 3);
+            assert!(tile.airmass >= 2.0);
         }
     }
 
@@ -772,5 +822,16 @@ mod tests {
             middle_tile(t0),
             middle_tile(t0 + EphemerisTime::from_secs(6.0 * 3600.0))
         );
+    }
+
+    #[test]
+    fn light_from_straight_above_goes_through_the_air_twice_but_a_grazing_path_stops_growing() {
+        assert_eq!(airmass(Geometry::OVERHEAD), 2.0);
+        let grazing = Geometry {
+            cos_incidence: 0.01,
+            cos_emission: 1.0,
+            cos_phase: 0.0,
+        };
+        assert_eq!(airmass(grazing), 11.0);
     }
 }

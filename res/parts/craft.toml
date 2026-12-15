@@ -7,7 +7,7 @@ energy_kwh = 1800.0
 inputs = { metal = 2 }
 ports = 6
 ports_required = 1
-isp = 450.0
+isp = 45000.0
 
 [[parts.modules]]
 kind = "store"

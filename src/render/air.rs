@@ -449,6 +449,7 @@ mod tests {
         let deck = CloudTops {
             albedo: [0.94, 0.95, 0.91],
             cover: 1.0,
+            contrast: [0.0, 0.0, 0.0],
         };
         let optics = optics(5000.0, None, Some(deck));
         assert_eq!(floor_of(&optics, true), (deck.albedo, true));
@@ -459,6 +460,7 @@ mod tests {
         let patchy = CloudTops {
             albedo: [0.8; 3],
             cover: 0.67,
+            contrast: [0.0, 0.0, 0.0],
         };
         assert_eq!(
             floor_of(&optics(8400.0, None, Some(patchy)), true),

@@ -9,15 +9,18 @@ pub enum Gas {
     Methane,
     Nitrogen,
     CarbonDioxide,
+    Water,
 }
+const NUM_GASSES: usize = 6;
 
 impl Gas {
-    pub const ALL: [Gas; 5] = [
+    pub const ALL: [Gas; NUM_GASSES] = [
         Gas::Hydrogen,
         Gas::Helium,
         Gas::Methane,
         Gas::Nitrogen,
         Gas::CarbonDioxide,
+        Gas::Water,
     ];
 
     pub fn molar_mass(self) -> f64 {
@@ -27,6 +30,7 @@ impl Gas {
             Gas::Methane => 16.04,
             Gas::Nitrogen => 28.01,
             Gas::CarbonDioxide => 44.01,
+            Gas::Water => 18.015,
         }
     }
 }
@@ -51,7 +55,7 @@ pub enum Haze {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Atmosphere {
     /// The share of the molecules each gas makes up, in the order of `Gas::ALL`, sums to 1.0
-    pub mix: [f64; 5],
+    pub mix: [f64; NUM_GASSES],
     pub temperature: f64,
     pub pressure: f64,
     /// fraction of the body that's covered by clouds
@@ -167,8 +171,13 @@ pub fn rocky(t_eq: f64, surface_k: f64, pressure_bar: f64) -> Atmosphere {
         } else {
             Clouds::None
         };
+        let water = humidity(surface_k, pressure_bar);
         (
-            mix_of(&[(Nitrogen, 0.97), (CarbonDioxide, 0.03)]),
+            mix_of(&[
+                (Nitrogen, 0.97 * (1.0 - water)),
+                (CarbonDioxide, 0.03 * (1.0 - water)),
+                (Water, water),
+            ]),
             clouds,
             Haze::None,
         )
@@ -189,12 +198,19 @@ pub fn rocky(t_eq: f64, surface_k: f64, pressure_bar: f64) -> Atmosphere {
 }
 
 /// concoct a mix of gases from their parts
-fn mix_of(parts: &[(Gas, f64)]) -> [f64; 5] {
-    let mut mix = [0.0; 5];
+fn mix_of(parts: &[(Gas, f64)]) -> [f64; NUM_GASSES] {
+    let mut mix = [0.0; NUM_GASSES];
     for &(gas, share) in parts {
         mix[gas as usize] = share
     }
     mix
+}
+
+// TODO: divide by 4 for tiles in DENVER COLORADO! amiright
+fn humidity(surface_k: f64, pressure_bar: f64) -> f64 {
+    let celsius = surface_k - 273.15;
+    let saturated = 6.112e-3 * (17.67 * celsius / (celsius + 243.5)).exp();
+    (0.2 * saturated / pressure_bar).min(0.05)
 }
 
 #[cfg(test)]
@@ -266,5 +282,17 @@ mod tests {
         ] {
             assert!((air.mix.iter().sum::<f64>() - 1.0).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn earth_air_holds_a_few_tenths_of_a_percent_of_water_vapour() {
+        let air = rocky(255.0, 288.0, 1.013);
+        // about 0.4% over the whole column, and up to 4% in humid air near the ground
+        assert!((0.002..0.006).contains(&air.fraction(Gas::Water)));
+    }
+
+    #[test]
+    fn air_too_cold_for_liquid_water_holds_almost_no_vapour() {
+        assert!(rocky(200.0, 230.0, 1.0).fraction(Gas::Water) < 1e-4);
     }
 }
