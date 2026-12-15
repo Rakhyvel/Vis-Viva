@@ -2,6 +2,7 @@ use crate::sim::atmosphere::{Atmosphere, Clouds, Gas, Haze};
 
 /// RGB of the light that a molecule of Earth's air scatters, in m^2 (Bucholtz 1995)
 const AIR_RAYLEIGH: [f64; 3] = [2.37e-31, 4.58e-31, 1.11e-30];
+// TODO: A bit methane-specific, maybe an absoption(gas: Gas) -> Spectra?
 /// RGB of the light that a molecule of methane soaks up, in m^2 (Karkoschka 1994)
 const METHANE_ABSORPTION: [f64; 3] = [2.2e-30, 5.6e-31, 0.0];
 const AVOGADRO: f64 = 6.022e23;
@@ -95,6 +96,7 @@ impl Optics {
 /// how much `gas` scatters, as a share of what a moleculre of Earth's air scatters
 fn scattering(gas: Gas) -> f64 {
     // from the refractive index of each gas, and measured for CO2 (Sneep and Ubachs 2005)
+    // TODO: A bit simplistic, might want to do the independent wavelengths
     match gas {
         Gas::Hydrogen => 0.21,
         Gas::Helium => 0.014,
@@ -218,6 +220,7 @@ impl Infrared {
         Infrared { gas, haze }
     }
 
+    /// the amount of light that makes it through the air and ground reflection
     pub fn through(&self, depths: &[f64], airmass: f64) -> Vec<f64> {
         depths
             .iter()

@@ -9,6 +9,9 @@ use crate::astro::{
     units::{G, HOURS_PER_YEAR, LITTLE_G, SECONDS_PER_HOUR},
 };
 
+/// any thiccer and it's not considered rocky
+pub const GASEOUS_BAR: f64 = 1.58;
+
 ///! Celestial bodies
 #[derive(Debug, Clone, Copy)]
 pub struct Body {
@@ -48,7 +51,7 @@ pub enum TileClass {
 
 impl Body {
     pub fn gaseous(&self) -> bool {
-        self.atmos_pressure > 1.58
+        self.atmos_pressure > GASEOUS_BAR
     }
 
     pub fn mass(&self) -> f64 {

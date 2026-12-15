@@ -361,8 +361,10 @@ fn estimate_density(body_radius: f64, f_iron: f64, f_ice: f64) -> f64 {
 
 fn sample_ice_fraction(dist_from_sun: f64, body_radius: f64) -> f64 {
     const ICE_LINE_AU: f64 = 2.0;
+    const DELIVERED_WATER: f64 = 2e-4; // from comets n stuff
+
     if dist_from_sun <= ICE_LINE_AU {
-        return 0.0;
+        return DELIVERED_WATER;
     }
 
     // Ramps in over a few AU past the line
@@ -371,7 +373,7 @@ fn sample_ice_fraction(dist_from_sun: f64, body_radius: f64) -> f64 {
     // Small bodies are icier, larger are rockier
     let small = (1.0 / (1.0 + body_radius)).sqrt();
 
-    0.42 * cold * small
+    (0.42 * cold * small).max(DELIVERED_WATER)
 }
 
 /// Tidal heating strips volatiles from moons close to the primary
@@ -498,8 +500,9 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_icy_inside_the_ice_line() {
-        assert_eq!(planet_at(1.0, 1.0).volatiles, 0.0);
+    fn the_inner_planets_keep_only_a_trace_of_water() {
+        let volatiles = planet_at(1.0, 1.0).volatiles;
+        assert!(volatiles > 0.0 && volatiles < 0.001);
     }
 
     #[test]

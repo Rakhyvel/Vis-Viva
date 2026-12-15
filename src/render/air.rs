@@ -462,10 +462,10 @@ mod tests {
             cover: 0.67,
             contrast: [0.0, 0.0, 0.0],
         };
-        assert_eq!(
-            floor_of(&optics(8400.0, None, Some(patchy)), true),
-            (ROCK, false)
-        );
+        let (floor, opaque) = floor_of(&optics(8400.0, None, Some(patchy)), true);
+        assert!(!opaque);
+        // the air bounces light off the clouds over the tiles
+        assert!(ROCK[0] < floor[0] && floor[0] < patchy.albedo[0]);
         assert_eq!(floor_of(&optics(8400.0, None, None), false), (ROCK, true));
     }
 

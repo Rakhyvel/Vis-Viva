@@ -3,39 +3,39 @@ use std::f64::consts::TAU;
 use nalgebra_glm::{vec3, DVec3};
 use rand::Rng;
 
-use crate::sim::bodies::{Body, TileMap};
+use crate::sim::{
+    atmosphere::{Atmosphere, Clouds},
+    bodies::{Body, TileMap},
+};
 
 // TODO:
 // - Sulfur volatiles
 // - methane volatiles (and seas?!)
-// - ammonia volatiles (and seas?!)
 // - tholin regolith
 // - carbon dioxide ice
-// - evaporate flats (gypsum, halite, borates, lithium bearing brines)
-// - liquid water seas?
-// - lava seas?
+// - liquid water seas? lava seas?
 /// Loose, often not-dense stuff on the surface of the body
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceGeome {
     WaterIce,
-    Regolith,
+    Regolith, // silicate dust
     ImpactEjecta,
 }
 
 // TODO:
 // - ultramafic (for Nickel and platinum group metals)
-// - kimberlitic (diamonds, xenoliths, garnet)
 // - pegmatitic (lithium! REEs, beryllium, tantalum/niobium)
-// - carbonatite (REEs, phosphorus/apatite, niobium, exotic carbonates)
+// - carbonatic (REEs, phosphorus/apatite, niobium, exotic carbonates)
 // - clay
+// - metallic
 /// What makes up the outer crust of the body, gives the bulk structural materials
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CrustGeome {
     Ice,
     Mafic,
     Anorthositic,
-    Basaltic,
-    Silicate,
+    Basaltic, // TODO: Basaltic is already mafic?
+    Silicate, // TODO: Rename felsic
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,10 +246,14 @@ fn surface(body: &Body, temperature: f64, ejecta: bool) -> Option<SurfaceGeome> 
     const SHIELDING_BAR: f64 = 0.1;
     const FROST_POINT_K: f64 = 200.0;
     const VACUUM_ICE_K: f64 = 83.0;
+    const ICE_SHEET_K: f64 = 263.0;
 
     let young_surface = body.atmos_pressure > SHIELDING_BAR || body.tidal_heating > TIDALLY_HEATED;
+    let humid = Atmosphere::of(body).is_some_and(|air| air.clouds == Clouds::Water);
     let ice_survives_below = if body.atmos_pressure < AIRLESS_BAR {
         VACUUM_ICE_K
+    } else if humid {
+        ICE_SHEET_K
     } else {
         FROST_POINT_K
     };
@@ -462,5 +466,29 @@ mod tests {
                     > over(None, crust).single_scattering_albedo()
             );
         }
+    }
+
+    #[test]
+    fn humid_air_keeps_ice_caps_on_cold_ground_but_not_on_warm() {
+        let earth = Body {
+            atmos_pressure: 1.0,
+            temperature: 289.0,
+            volatiles: 2e-4,
+            ..moon()
+        };
+        assert_eq!(surface(&earth, 250.0, false), Some(SurfaceGeome::WaterIce));
+        assert_eq!(surface(&earth, 280.0, false), None);
+    }
+
+    #[test]
+    fn dry_thin_air_keeps_frost_only_on_far_colder_ground() {
+        let mars = Body {
+            atmos_pressure: 0.006,
+            temperature: 210.0,
+            volatiles: 2e-4,
+            ..moon()
+        };
+        assert_eq!(surface(&mars, 230.0, false), Some(SurfaceGeome::Regolith));
+        assert_eq!(surface(&mars, 180.0, false), Some(SurfaceGeome::WaterIce));
     }
 }

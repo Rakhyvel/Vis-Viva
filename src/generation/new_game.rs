@@ -10,7 +10,7 @@ use crate::{
     sim::{
         atmosphere::Atmosphere,
         bodies::{Body, Category, TileMap, TileSets},
-        classifier::KnownGeomes,
+        classifier::{KnownAtmosphere, KnownGeomes},
         docking::{next_free_port, Docking, PortHost},
         geomes,
         hierarchy::{Named, ParentBody},
@@ -299,6 +299,11 @@ fn spawn_body(
     ));
     if let Some(parent) = parent {
         world.insert_one(entity, parent).unwrap()
+    }
+    if body.tile_class().is_some() {
+        world
+            .insert_one(entity, KnownAtmosphere::unknown(&body))
+            .expect("body just spawned");
     }
     if let Some(air) = Atmosphere::of(&body) {
         world

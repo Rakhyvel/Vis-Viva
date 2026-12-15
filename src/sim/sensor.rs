@@ -1,7 +1,6 @@
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
-    path,
 };
 
 use hecs::{Entity, World};
@@ -306,7 +305,7 @@ fn observe(
     let mut footprint: HashMap<u32, (f64, f64)> = HashMap::new();
     for (tile, geometry) in &seen {
         let w = geomes.0[*tile as usize].single_scattering_albedo();
-        let light = radiance_factor(w, *geometry);
+        let light = radiance_factor(w, *geometry) / seen.len() as f64;
         let (sum, paths) = footprint.entry(*tile).or_insert((0.0, 0.0));
         *sum += light;
         *paths += light * airmass(*geometry);
@@ -639,7 +638,7 @@ mod tests {
     fn a_tile_observation_is_the_weighted_mean_of_its_readings() {
         let mut tile = TileObservation::default();
         tile.add(&[1.0, 10.0], 1.0, 2.0);
-        tile.add(&[4.0, 40.0], 0.5, 3.0);
+        tile.add(&[4.0, 40.0], 0.5, 5.0);
         assert_eq!(tile.weight, 1.5);
         assert!((tile.mean[0] - 2.0).abs() < 1e-12);
         assert!((tile.mean[1] - 20.0).abs() < 1e-12);

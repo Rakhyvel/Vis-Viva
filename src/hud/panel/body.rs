@@ -1,4 +1,4 @@
-use apricot::ui::{Button, ButtonLook, Label, Rule, Widget, STYLE};
+use apricot::ui::{Button, ButtonLook, Label, STYLE};
 use hecs::Entity;
 use nalgebra_glm::vec2;
 
@@ -13,7 +13,9 @@ use crate::{
         stat_row, Section,
     },
     sim::{
+        atmosphere::{Atmosphere, Gas},
         bodies::Body,
+        classifier::KnownAtmosphere,
         hierarchy::{Named, ParentBody},
         parts::PartInventory,
         propulsion::Craft,
@@ -27,6 +29,12 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
     let inventory = ctx.world.get::<&PartInventory>(selected).unwrap();
 
     let mut out = Section::default();
+
+    let known_air = ctx.world.get::<&KnownAtmosphere>(selected).ok();
+    let (air, pressure, temperature) = match known_air.as_deref() {
+        Some(known) if known.read => air_rows(known),
+        _ => ("-".into(), "-".into(), "-".into()),
+    };
 
     if let Ok(parent) = ctx.world.get::<&ParentBody>(selected) {
         let state = ctx.world.get::<&State>(selected).unwrap();
@@ -58,8 +66,6 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         out.merge(orbit.into_block());
     }
 
-    // Know: name, radius, mass, density, orbital radius, rotation in hours
-    // Have to find: atmos press, temp, core mass fraction, magnetic field
     let mut physical = Section::default();
     physical.push(header_label("Body", ctx.app));
     for (k, v) in [
@@ -68,9 +74,10 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         ("Mass", format!("{:.3} EM", body.mass())),
         ("Density", format!("{:.1} g/cm^3", body.density)),
         ("Day length", format!("{:.1} h", body.rotation_period_hours)),
+        ("Air", air),
+        ("Pressure", pressure),
+        ("Temperature", temperature),
         // TODO: Replace the following with sensor estimates
-        ("Pressure", String::from("-")),
-        ("Temperature", String::from("-")),
         ("Core mass", String::from("-")),
         ("Magnetic field", String::from("-")),
     ] {
@@ -144,4 +151,54 @@ fn entity_link(ctx: &PanelCtx, entity: Entity) -> Button<CommandMessages> {
     Button::fit(name, font, &ctx.app.renderer, vec2(0.0, 0.0))
         .look(ButtonLook::link(&STYLE))
         .on_click(CommandMessages::SelectEntity { entity })
+}
+
+fn air_rows(known: &KnownAtmosphere) -> (String, String, String) {
+    let (low, high) = known.likely_range();
+    let pressure = match (low.air, high.air) {
+        (None, None) => "none".to_string(),
+        (None, Some(_)) => format!("< {} bar", figures(high.pressure)),
+        _ if low.pressure == high.pressure => format!("{} bar", figures(low.pressure)),
+        _ => format!("{}-{} bar", figures(low.pressure), figures(high.pressure)),
+    };
+    let temperature = if high.temperature - low.temperature < 1.0 {
+        format!("{:.0} K", low.temperature)
+    } else {
+        format!("{:.0}-{:.0} K", low.temperature, high.temperature)
+    };
+    let air = known
+        .likeliest()
+        .air
+        .map_or("none".to_string(), |air| gases(&air));
+    (air, pressure, temperature)
+}
+
+fn figures(value: f64) -> String {
+    let decimals = (1 - value.log10().floor() as i32).max(0) as usize;
+    format!("{value:.decimals$}")
+}
+
+fn gases(air: &Atmosphere) -> String {
+    let mut gases: Vec<Gas> = Gas::ALL
+        .into_iter()
+        .filter(|&gas| air.fraction(gas) >= 0.001)
+        .collect();
+    gases.sort_by(|a, b| air.fraction(*b).total_cmp(&air.fraction(*a)));
+    gases
+        .iter()
+        .map(|gas| gas.symbol())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pressures_show_two_figures_that_count() {
+        assert_eq!(figures(0.0063), "0.0063");
+        assert_eq!(figures(0.25), "0.25");
+        assert_eq!(figures(1.58), "1.6");
+    }
 }

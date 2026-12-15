@@ -1,7 +1,13 @@
 use crate::sim::bodies::{Body, Category};
 
 const JUPITER_MASS: f64 = 317.8; // [earth masses]
+/// The thinnest pressure air can be
+pub const THINNEST_BAR: f64 = 1e-3;
 
+// TODO:
+// - Ammonia
+// - HydrogenSulfide
+// - SulfurDioxide
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gas {
     Hydrogen,
@@ -33,8 +39,22 @@ impl Gas {
             Gas::Water => 18.015,
         }
     }
+
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Gas::Hydrogen => "H2",
+            Gas::Helium => "He",
+            Gas::Methane => "CH4",
+            Gas::Nitrogen => "N2",
+            Gas::CarbonDioxide => "CO2",
+            Gas::Water => "H2O",
+        }
+    }
 }
 
+// TODO:
+// - Ammonium hydrosulfide
+// - Iron
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clouds {
     None,
@@ -50,6 +70,7 @@ pub enum Haze {
     None,
     Dust,
     Tholin,
+    // TODO: Hydrocarbon
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,13 +81,13 @@ pub struct Atmosphere {
     pub pressure: f64,
     /// fraction of the body that's covered by clouds
     pub cover: f64,
-    pub clouds: Clouds,
+    pub clouds: Clouds, // TODO: stack of clouds?
+    // TODO: Clouds pressure, which is different
     pub haze: Haze,
 }
 
 impl Atmosphere {
     pub fn of(body: &Body) -> Option<Self> {
-        const THINNEST_BAR: f64 = 1e-3;
         if body.atmos_pressure < THINNEST_BAR || body.category == Category::Star {
             return None;
         }
@@ -114,6 +135,7 @@ pub fn giant(t_eq: f64, mass_earths: f64) -> Atmosphere {
         0.0
     };
     // from Sudarsky, Burrows, and Pinto 2000
+    // TODO: planets can have more than one kind of cloud!!
     let clouds = match t_eq {
         t if t < 80.0 => Clouds::Methane,
         t if t < 150.0 => Clouds::Ammonia,
