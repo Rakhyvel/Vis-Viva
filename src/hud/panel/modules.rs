@@ -574,7 +574,7 @@ fn miner_section(ctx: &PanelCtx, module: Entity) -> Section {
 }
 
 fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
-    const VIEW_PIXELS: usize = 16;
+    const VIEW_PIXELS: usize = 32;
 
     let instrument = ctx.world.get::<&Sensor>(module).unwrap().instrument;
     let host = ctx

@@ -16,6 +16,7 @@ use nalgebra_glm::{vec3, vec4, DVec3, Mat4, Vec3};
 use crate::{
     render::{
         air::AirShells,
+        assets::ICOSPHERES,
         camera::CameraRig,
         geology::{GeologyOverlay, GeologyTarget},
         starbox::Starbox,
@@ -146,12 +147,9 @@ pub fn attach_body_model(
     entity: Entity,
 ) {
     let body = *world.get::<&Body>(entity).unwrap();
-    let mesh_name = match body.tile_class() {
-        None => "uv",
-        Some(TileClass::Dwarf) => "ico-20",
-        Some(TileClass::Sub) => "ico-80",
-        Some(TileClass::Large) => "ico-320",
-    };
+    let mesh_name = body
+        .tile_class()
+        .map_or("uv", |class| ICOSPHERES[class.0 as usize]);
     let mesh_id = renderer.get_mesh_id_from_name(mesh_name).unwrap();
     let (texture_id, program) = if body.tile_class().is_some() {
         let geomes = world

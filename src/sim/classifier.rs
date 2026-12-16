@@ -22,18 +22,38 @@ pub struct AirGuess {
 
 /// What the sensors know about the atmosphere of a body
 pub struct KnownAtmosphere {
+    /// all possible hypotheses for the atmosphere, and their probability
     pub guesses: Vec<(AirGuess, f64)>,
     /// has a sensor even read the atmo for this body yet?
     pub read: bool,
+
+    /// the kinds of stack that the fits are for
+    kinds: Vec<usize>,
+    /// the fit of each tile
+    fits: Vec<TileFit>,
+    /// the chances that the knowledge of every tile was last worked out with
+    shown: Vec<f64>,
+    /// the tile that the next update starts fitting from
+    next: usize,
 }
 
 impl KnownAtmosphere {
     pub fn unknown(body: &Body) -> Self {
-        let guesses = air_guesses(body.equilibrium_temperature(), body.surface_gravity());
+        Self::guessing(air_guesses(
+            body.equilibrium_temperature(),
+            body.surface_gravity(),
+        ))
+    }
+
+    fn guessing(guesses: Vec<AirGuess>) -> Self {
         let even = 1.0 / guesses.len() as f64;
         Self {
             guesses: guesses.into_iter().map(|guess| (guess, even)).collect(),
             read: false,
+            kinds: vec![],
+            fits: vec![],
+            shown: vec![],
+            next: 0,
         }
     }
 
@@ -65,6 +85,17 @@ impl KnownAtmosphere {
             .expect("gotta be at least one guess")
             .0
     }
+}
+
+/// how well each kind of stack fits the readings of one tile
+#[derive(Clone, Default)]
+struct TileFit {
+    /// the tile's reading's weight when it was fit
+    weight: f64,
+    /// log likelihood of each kind of stack, for each air guess
+    kinds: Vec<Vec<f64>>,
+    /// log likelihood of the readings, for each air guess
+    evidence: Vec<f64>,
 }
 
 /// Get every possible guess the sensors could give for a body
@@ -100,6 +131,8 @@ struct Stacks {
     kinds: Vec<usize>,
     /// how many bands the corresponding index in `kinds` holds
     counts: Vec<f64>,
+    /// index into `kinds` of each stack
+    kind_of: Vec<usize>,
 }
 
 impl Stacks {
@@ -119,14 +152,19 @@ impl Stacks {
             .collect();
         let mut kinds: Vec<usize> = vec![];
         let mut counts: Vec<f64> = vec![];
+        let mut kind_of: Vec<usize> = vec![];
         for s in 0..all.len() {
             let same = |k: &usize| bands.iter().all(|(_, b)| b[*k] == b[s]);
             match kinds.iter().position(same) {
                 // oh yeah ive seen this band its at i
-                Some(i) => counts[i] += 1.0,
+                Some(i) => {
+                    counts[i] += 1.0;
+                    kind_of.push(i);
+                }
 
                 // never seen this band in my life
                 None => {
+                    kind_of.push(kinds.len());
                     kinds.push(s);
                     counts.push(1.0);
                 }
@@ -137,6 +175,7 @@ impl Stacks {
             bands,
             kinds,
             counts,
+            kind_of,
         }
     }
 }
@@ -147,7 +186,47 @@ pub fn posterior(
     tile: u32,
     airs: &[(AirGuess, f64)],
 ) -> Vec<(GeomeStack, f64)> {
-    stack_chances(observations, tile, &Stacks::new(observations), airs)
+    let stacks = Stacks::new(observations);
+    mixed(&fit_kinds(observations, tile, &stacks, airs), &stacks, airs)
+}
+
+fn fit_kinds(
+    observations: &Observations,
+    tile: u32,
+    stacks: &Stacks,
+    airs: &[(AirGuess, f64)],
+) -> Vec<Vec<f64>> {
+    airs.iter()
+        .map(|(guess, _)| {
+            log_likelihood(observations, tile, stacks, &stacks.kinds, &guess.infrared)
+        })
+        .collect()
+}
+
+fn mixed(kinds: &[Vec<f64>], stacks: &Stacks, airs: &[(AirGuess, f64)]) -> Vec<(GeomeStack, f64)> {
+    let mut chances = vec![0.0; stacks.kinds.len()];
+    for (fit, (_, chance)) in kinds.iter().zip(airs) {
+        if *chance < NEGLIGIBLE {
+            continue; // not worth working out
+        }
+        // a kind that holds more stacks is likelier
+        let logs: Vec<f64> = fit
+            .iter()
+            .zip(&stacks.counts)
+            .map(|(log, n)| log + n.ln())
+            .collect();
+        for (total, p) in chances.iter_mut().zip(normalized(&logs)) {
+            *total += chance * p;
+        }
+    }
+    // removed negligible airs leave the rest a little short
+    let total: f64 = chances.iter().sum();
+    stacks
+        .all
+        .iter()
+        .zip(&stacks.kind_of)
+        .map(|(&stack, &kind)| (stack, chances[kind] / (stacks.counts[kind] * total)))
+        .collect()
 }
 
 /// Gives the log of the probability of the readings of `tile`
@@ -206,66 +285,68 @@ fn log_mean_exp(logs: &[f64], counts: &[f64]) -> f64 {
     best + (sum / counts.iter().sum::<f64>()).ln()
 }
 
-/// get all the tiles that have good observations
-fn seen_tiles(observations: &Observations) -> Vec<u32> {
+/// Refit the tiles that changed, and return them
+fn refit(observations: &Observations, stacks: &Stacks, known: &mut KnownAtmosphere) -> Vec<u32> {
+    // the most tiles that one update fits
+    const MOST_FITS: usize = 64;
+
     let count = observations.0.values().map(Vec::len).max().unwrap_or(0);
-    (0..count as u32)
-        .filter(|&tile| {
-            observations
-                .0
-                .values()
-                .any(|tiles| tiles[tile as usize].weight > 0.0)
-        })
-        .collect()
+
+    if known.kinds != stacks.kinds || known.fits.len() != count {
+        known.kinds = stacks.kinds.clone();
+        known.fits = vec![TileFit::default(); count];
+    }
+
+    let mut changed = vec![];
+    for step in 0..count {
+        let tile = (known.next + step) % count;
+        let weight: f64 = observations
+            .0
+            .values()
+            .map(|tiles| tiles[tile].weight)
+            .sum();
+        if weight == known.fits[tile].weight {
+            continue;
+        }
+        let kinds = fit_kinds(observations, tile as u32, stacks, &known.guesses);
+        let fit = &mut known.fits[tile];
+        fit.evidence = kinds
+            .iter()
+            .map(|logs| log_mean_exp(logs, &stacks.counts))
+            .collect();
+        fit.kinds = kinds;
+        fit.weight = weight;
+        changed.push(tile as u32);
+        if changed.len() == MOST_FITS {
+            // leave it to the next update to start from where this one stopped
+            known.next = (tile + 1) % count;
+            break;
+        }
+    }
+    changed
 }
 
-fn update_air(observations: &Observations, known: &mut KnownAtmosphere) {
-    let stacks = Stacks::new(observations);
-    let seen = seen_tiles(observations);
+fn update_air(
+    observations: &Observations,
+    stacks: &Stacks,
+    known: &mut KnownAtmosphere,
+) -> Vec<u32> {
+    let changed = refit(observations, stacks, known);
+    let seen: Vec<&TileFit> = known.fits.iter().filter(|fit| fit.weight > 0.0).collect();
     known.read = !seen.is_empty();
-    let logs: Vec<f64> = known
-        .guesses
-        .iter()
-        .map(|(guess, _)| {
-            seen.iter()
-                .map(|&tile| {
-                    let fits =
-                        log_likelihood(observations, tile, &stacks, &stacks.kinds, &guess.infrared);
-                    log_mean_exp(&fits, &stacks.counts)
-                })
-                .sum()
-        })
+
+    // get the log likelihood for each air hypothesis, given all the seen tiles
+    let logs: Vec<f64> = (0..known.guesses.len())
+        .map(|air| seen.iter().map(|fit| fit.evidence[air]).sum())
         .collect();
-    for ((_, chance), p) in known.guesses.iter_mut().zip(normalized(&logs)) {
+    let probs = normalized(&logs);
+
+    // update each air hypothesis's probability
+    for ((_, chance), p) in known.guesses.iter_mut().zip(probs) {
         *chance = p;
     }
-}
 
-fn stack_chances(
-    observations: &Observations,
-    tile: u32,
-    stacks: &Stacks,
-    airs: &[(AirGuess, f64)],
-) -> Vec<(GeomeStack, f64)> {
-    let picks: Vec<usize> = (0..stacks.all.len()).collect();
-    let mut mixed = vec![0.0; picks.len()];
-    for (guess, chance) in airs {
-        if *chance < NEGLIGIBLE {
-            continue; // not worth working out
-        }
-        let logs = log_likelihood(observations, tile, stacks, &picks, &guess.infrared);
-        for (total, p) in mixed.iter_mut().zip(normalized(&logs)) {
-            *total += chance * p;
-        }
-    }
-    // removed negligible airs leave the rest a little short
-    let total: f64 = mixed.iter().sum();
-    stacks
-        .all
-        .iter()
-        .copied()
-        .zip(mixed.into_iter().map(|p| p / total))
-        .collect()
+    changed
 }
 
 /// The largest difference between two probabilities that count as equal
@@ -308,6 +389,9 @@ impl KnownGeomes {
 }
 
 pub fn update_known_geomes(world: &World, body: Entity) {
+    // only change the stripe if the probability changes by this much
+    const STEADY: f64 = 1e-3;
+
     let observations = world
         .get::<&Observations>(body)
         .expect("every body has Observations");
@@ -317,45 +401,42 @@ pub fn update_known_geomes(world: &World, body: Entity) {
     let mut known = world
         .get::<&mut KnownGeomes>(body)
         .expect("every body has KnownGeomes");
-    // the air is the same per tile
-    update_air(&observations, &mut air);
-    // The prior is the same for every tile
+    // The stacks, air and prior are the same for every tile
+    let stacks = Stacks::new(&observations);
+    let changed = update_air(&observations, &stacks, &mut air);
     let prior = posterior(&Observations::default(), 0, &air.guesses);
-    for (tile, layers) in known.0.iter_mut().enumerate() {
-        *layers = tile_knowledge(&observations, tile as u32, &air.guesses, &prior);
+
+    let new_probs = air.shown.len() != air.guesses.len();
+    let big_change = air
+        .guesses
+        .iter()
+        .zip(&air.shown)
+        .any(|((_, now), then)| (now - then).abs() > STEADY);
+    let shifted = new_probs || big_change;
+    let tiles: Vec<u32> = if shifted {
+        // redo all the stripes, all the tiles have changed, the world is in chaos
+        air.shown = air.guesses.iter().map(|(_, chance)| *chance).collect();
+        (0..known.0.len() as u32).collect()
+    } else {
+        changed
+    };
+
+    // update the changed tile's stripes
+    for tile in tiles {
+        known.0[tile as usize] = match air.fits.get(tile as usize) {
+            Some(fit) if fit.weight > 0.0 => {
+                layers(&mixed(&fit.kinds, &stacks, &air.guesses), &prior)
+            }
+            _ => Layer::ALL.map(|_| Knowledge::Unmapped),
+        }
     }
 }
 
-/// Get what the sensors know about each layer of tile `tile`, in order of `Layer::ALL`
-pub fn tile_knowledge(
-    observations: &Observations,
-    tile: u32,
-    airs: &[(AirGuess, f64)],
-    prior: &[(GeomeStack, f64)],
-) -> [Knowledge; 3] {
-    knowledge(observations, tile, &Stacks::new(observations), airs, prior)
-}
-
-fn knowledge(
-    observations: &Observations,
-    tile: u32,
-    stacks: &Stacks,
-    airs: &[(AirGuess, f64)],
-    prior: &[(GeomeStack, f64)],
-) -> [Knowledge; 3] {
-    let mapped = observations
-        .0
-        .values()
-        .any(|tiles| tiles[tile as usize].weight > 0.0);
-    if !mapped {
-        return Layer::ALL.map(|_| Knowledge::Unmapped);
-    }
-
-    let stacks = stack_chances(observations, tile, stacks, airs);
-    // readings that leave a layer at its prior say nothing about that layer
+fn layers(chances: &[(GeomeStack, f64)], prior: &[(GeomeStack, f64)]) -> [Knowledge; 3] {
     Layer::ALL.map(|layer| {
-        let geomes = marginal(&stacks, layer);
+        let geomes = marginal(chances, layer);
         if is_same(&geomes, &marginal(&prior, layer)) {
+            // reading didn't change prior
             Knowledge::Hidden
         } else {
             Knowledge::Stripes(stripes(geomes))
@@ -506,6 +587,23 @@ mod tests {
     /// Gives the one air that clear readings need, no air at all
     fn clear() -> Vec<(AirGuess, f64)> {
         vec![(air_guesses(250.0, 9.81)[0], 1.0)]
+    }
+
+    /// Get what the sensors know about each layer of tile `tile`, in order of `Layer::ALL`
+    pub fn tile_knowledge(
+        observations: &Observations,
+        tile: u32,
+        airs: &[(AirGuess, f64)],
+        prior: &[(GeomeStack, f64)],
+    ) -> [Knowledge; 3] {
+        let mapped = observations
+            .0
+            .values()
+            .any(|tiles| tiles[tile as usize].weight > 0.0);
+        if !mapped {
+            return Layer::ALL.map(|_| Knowledge::Unmapped);
+        }
+        layers(&posterior(observations, tile, airs), prior)
     }
 
     #[test]
@@ -661,10 +759,7 @@ mod tests {
     #[test]
     fn updating_a_body_brings_its_known_geomes_up_to_date() {
         let mut world = World::new();
-        let air = KnownAtmosphere {
-            guesses: clear(),
-            read: false,
-        };
+        let air = KnownAtmosphere::guessing(vec![clear()[0].0]);
         let body = world.spawn((fresh_mare(10.0), KnownGeomes::unmapped(1), air));
         update_known_geomes(&world, body);
         let known = world.get::<&KnownGeomes>(body).unwrap();
@@ -723,12 +818,9 @@ mod tests {
             .collect()
     }
 
-    fn unknown(guesses: Vec<AirGuess>) -> KnownAtmosphere {
-        let even = 1.0 / guesses.len() as f64;
-        KnownAtmosphere {
-            guesses: guesses.into_iter().map(|guess| (guess, even)).collect(),
-            read: false,
-        }
+    /// Weighs up the air guesses of `known` from all of `observations` at once
+    fn weigh_air(observations: &Observations, known: &mut KnownAtmosphere) {
+        update_air(observations, &Stacks::new(observations), known);
     }
 
     #[test]
@@ -747,8 +839,8 @@ mod tests {
         let truth = guesses[5];
         assert!((0.005..0.008).contains(&truth.pressure));
         let observations = read_through(&truth.infrared, &varied_ground());
-        let mut known = unknown(guesses);
-        update_air(&observations, &mut known);
+        let mut known = KnownAtmosphere::guessing(guesses);
+        weigh_air(&observations, &mut known);
         assert_eq!(known.likeliest(), truth);
 
         let mafic = |airs: &[(AirGuess, f64)]| {
@@ -764,8 +856,8 @@ mod tests {
     #[test]
     fn readings_with_no_air_in_them_say_there_is_none() {
         let observations = read_through(&Infrared::CLEAR, &varied_ground());
-        let mut known = unknown(air_guesses(206.0, 3.72));
-        update_air(&observations, &mut known);
+        let mut known = KnownAtmosphere::guessing(air_guesses(206.0, 3.72));
+        weigh_air(&observations, &mut known);
         let (low, high) = known.likely_range();
         assert_eq!((low.air, high.air), (None, None));
         assert!(known.read);
@@ -773,12 +865,50 @@ mod tests {
 
     #[test]
     fn the_likely_range_runs_from_the_thinnest_to_the_thickest_air_that_holds_real_chance() {
-        let mut known = unknown(air_guesses(255.0, 9.81));
+        let mut known = KnownAtmosphere::guessing(air_guesses(255.0, 9.81));
         for (i, (_, chance)) in known.guesses.iter_mut().enumerate() {
             *chance = if i == 5 || i == 7 { 0.5 } else { 0.0 };
         }
         let (low, high) = known.likely_range();
         assert_eq!(low, known.guesses[5].0);
         assert_eq!(high, known.guesses[7].0);
+    }
+
+    #[test]
+    fn working_out_only_the_tiles_with_new_readings_matches_working_out_every_tile() {
+        let ground = [
+            (
+                stack(Some(SurfaceGeome::ImpactEjecta), CrustGeome::Mafic),
+                2.0,
+            ),
+            (
+                stack(Some(SurfaceGeome::Regolith), CrustGeome::Basaltic),
+                2.0,
+            ),
+        ];
+        // a body whose first tile has `first` passes over it
+        let body_with = |first: f64| {
+            let mut observations = read_through(&Infrared::CLEAR, &ground);
+            observations.0.get_mut(&Instrument::IrSpectrometer).unwrap()[0].weight = first * PASS;
+            let air = KnownAtmosphere::guessing(vec![clear()[0].0]);
+            (observations, KnownGeomes::unmapped(2), air)
+        };
+        let mut world = World::new();
+        let body = world.spawn(body_with(1.0));
+        update_known_geomes(&world, body);
+        let known = |world: &World, entity| world.get::<&KnownGeomes>(entity).unwrap().0.clone();
+        let once = known(&world, body);
+        world
+            .get::<&mut Observations>(body)
+            .unwrap()
+            .0
+            .get_mut(&Instrument::IrSpectrometer)
+            .unwrap()[0]
+            .weight = 100.0 * PASS;
+        update_known_geomes(&world, body);
+        let fresh = world.spawn(body_with(100.0));
+        update_known_geomes(&world, fresh);
+        assert_ne!(known(&world, body), once);
+        assert_eq!(known(&world, body), known(&world, fresh));
     }
 }

@@ -488,8 +488,8 @@ mod tests {
 
     #[test]
     fn finer_icospheres_dip_less() {
-        assert!(dip(2) < dip(1) && dip(1) < dip(0));
-        // about one percent for the tiles of the largest bodies
-        assert!((0.005..0.02).contains(&dip(2)));
+        assert!(dip(3) < dip(2) && dip(2) < dip(1) && dip(1) < dip(0));
+        // about a third of a percent for the tiles of the largest bodies
+        assert!((0.002..0.006).contains(&dip(3)));
     }
 }

@@ -42,11 +42,11 @@ pub enum Category {
     Star,
 }
 
-#[derive(Clone, Copy)]
-pub enum TileClass {
-    Dwarf,
-    Sub,
-    Large,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TileClass(pub u32);
+
+impl TileClass {
+    pub const FINEST: u32 = 3;
 }
 
 impl Body {
@@ -68,15 +68,15 @@ impl Body {
 
     pub fn tile_class(&self) -> Option<TileClass> {
         const MARS_RADIUS: f64 = 0.532;
+        // the largest body radius that gets the 20-sided icosphere
+        const COARSEST_RADIUS: f64 = MARS_RADIUS / 4.0;
+
         if self.gaseous() {
-            None
-        } else if self.body_radius > MARS_RADIUS {
-            Some(TileClass::Large)
-        } else if self.body_radius > MARS_RADIUS * 0.5 {
-            Some(TileClass::Sub)
-        } else {
-            Some(TileClass::Dwarf)
+            return None;
         }
+        // twice the radius has four times the area, so each split keeps tiles about the same area
+        let splits = (self.body_radius / COARSEST_RADIUS).log2().ceil().max(0.0) as u32;
+        Some(TileClass(splits.min(TileClass::FINEST)))
     }
 
     /// The temperature that sunlight alone gives the body
@@ -156,6 +156,8 @@ pub struct SurfaceTile {
 pub struct TileMap {
     pub occupants: Vec<Option<Entity>>,
     pub tris: Vec<Tri>,
+    /// the faces that each split of the icosahedron made on the way to the tiles, coarsest first
+    parents: Vec<Vec<Tri>>,
 }
 
 impl TileMap {
@@ -163,6 +165,7 @@ impl TileMap {
         let n = tris.len();
         Self {
             occupants: vec![None; n],
+            parents: parents_of(&tris),
             tris,
         }
     }
@@ -199,19 +202,28 @@ impl TileMap {
     /// Find the tile index in the direction `dir` from the center of the body, if the body has any tiles
     pub fn tile_at(&self, dir: DVec3) -> Option<u32> {
         let dir: Vec3 = dir.cast();
+        if self.tris.is_empty() {
+            return None;
+        }
 
         // get the (scaled) dot product of the tri normal and dir
         let closeness = |tri: &Tri| tri.normal().dot(&dir) / tri.normal().dot(&tri.v0());
+        // the face at dir will have the largest dot product of its siblings
+        let nearest = |tris: &[Tri], first: usize, count: usize| {
+            (first..first + count)
+                .max_by(|&a, &b| closeness(&tris[a]).total_cmp(&closeness(&tris[b])))
+                .expect("every face has siblings")
+        };
 
-        // the tile at dir will have the largest dot product
-        let (index, _) = self
-            .tris
-            .iter()
-            .map(closeness)
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(&b.1))?;
-
-        Some(index as u32)
+        let mut levels = self.parents.iter().chain([&self.tris]);
+        let top = levels
+            .next()
+            .expect("a body with tiles has at least its tiles");
+        let mut face = nearest(top, 0, top.len());
+        for tris in levels {
+            face = nearest(tris, 4 * face, 4);
+        }
+        Some(face as u32)
     }
 
     /// True if the direction `dir` from the center of the body goes through the tile `index`
@@ -223,19 +235,26 @@ impl TileMap {
     }
 }
 
-pub struct TileSets {
-    pub dwarf: Vec<Tri>,
-    pub sub: Vec<Tri>,
-    pub large: Vec<Tri>,
+fn parents_of(tiles: &[Tri]) -> Vec<Vec<Tri>> {
+    const ICOSAHEDRON_FACES: usize = 20;
+    let mut levels = vec![];
+    let mut faces = tiles.to_vec();
+    while faces.len() > ICOSAHEDRON_FACES {
+        faces = faces
+            .chunks_exact(4)
+            .map(|split| Tri::new(split[0].v0(), split[1].v1(), split[2].v2()))
+            .collect();
+        levels.push(faces.clone());
+    }
+    levels.reverse();
+    levels
 }
+
+pub struct TileSets(pub Vec<Vec<Tri>>);
 
 impl TileSets {
     pub fn for_class(&self, class: TileClass) -> &Vec<Tri> {
-        match class {
-            TileClass::Dwarf => &self.dwarf,
-            TileClass::Sub => &self.sub,
-            TileClass::Large => &self.large,
-        }
+        &self.0[class.0 as usize]
     }
 }
 
@@ -356,5 +375,35 @@ mod tests {
         let earth = body(1.0, 24.0, 288.0);
         let speed = earth.spin_rate() * METERS_PER_SECOND_PER_EARTH_RADII_PER_YEAR;
         assert!((460.0..470.0).contains(&speed));
+    }
+
+    fn sized(radius: f64) -> Option<TileClass> {
+        Body {
+            body_radius: radius,
+            ..body(1.0, 24.0, 288.0)
+        }
+        .tile_class()
+    }
+
+    #[test]
+    fn earth_and_larger_get_the_finest_tiles_and_each_halving_of_the_radius_splits_once_less() {
+        assert_eq!(sized(1.5), Some(TileClass(TileClass::FINEST)));
+        assert_eq!(sized(1.0), Some(TileClass(3)));
+        assert_eq!(sized(0.532), Some(TileClass(2)));
+        assert_eq!(sized(0.273), Some(TileClass(2)));
+        assert_eq!(sized(0.245), Some(TileClass(1)));
+        assert_eq!(sized(0.074), Some(TileClass(0)));
+    }
+
+    #[test]
+    fn tiles_stay_within_four_times_in_area_from_the_coarsest_bodies_up_to_earth() {
+        let area = |radius: f64| {
+            let splits = sized(radius).expect("rocky bodies have tiles").0;
+            radius * radius / 4f64.powi(splits as i32)
+        };
+        let areas: Vec<f64> = (14..=106).map(|i| area(i as f64 / 100.0)).collect();
+        let most = areas.iter().copied().fold(0.0, f64::max);
+        let least = areas.iter().copied().fold(f64::INFINITY, f64::min);
+        assert!(most / least < 4.0);
     }
 }

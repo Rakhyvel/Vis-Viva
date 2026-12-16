@@ -5,9 +5,7 @@ use apricot::{
     geometry::rectangle::Rectangle,
     ui::{oklch, MsgQueue, UpdateCx, Widget},
 };
-use nalgebra_glm::{vec2, vec4, Vec2};
-
-use crate::sim::sensor::Pixel;
+use nalgebra_glm::{vec2, Vec2};
 
 /// What the sensor sees, in grayscale
 pub struct SensorView {

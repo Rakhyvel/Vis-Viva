@@ -2,11 +2,17 @@ use apricot::{error::Error, render::RenderContext};
 
 use crate::{
     render::icosphere,
-    sim::{bodies::TileSets, photometry},
+    sim::{
+        bodies::{TileClass, TileSets},
+        photometry,
+    },
 };
 
 /// Object file data, used for meshes
 pub const UV_DATA: &[u8] = include_bytes!("../../res/uv-sphere.obj");
+
+pub const ICOSPHERES: [&str; TileClass::FINEST as usize + 1] =
+    ["ico-20", "ico-80", "ico-320", "ico-1280"];
 
 pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
     // Add programs to the renderer
@@ -39,12 +45,12 @@ pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
     // Setup the mesh manager
     renderer.add_mesh_from_obj(UV_DATA, Some("uv"))?;
 
-    let ico_20 = icosphere::generate(0); // 20-face icosphere for dwarf bodies
-    let ico_80 = icosphere::generate(1); // 80-face icosphere for mars-like sub-earths
-    let ico_320 = icosphere::generate(2); // 320-face icosphere for large rocky bodies
-    renderer.add_mesh_data(ico_20.mesh_data, Some("ico-20"));
-    renderer.add_mesh_data(ico_80.mesh_data, Some("ico-80"));
-    renderer.add_mesh_data(ico_320.mesh_data, Some("ico-320"));
+    let mut tile_sets = vec![];
+    for (splits, name) in ICOSPHERES.into_iter().enumerate() {
+        let ico = icosphere::generate(splits as u32);
+        renderer.add_mesh_data(ico.mesh_data, Some(name));
+        tile_sets.push(ico.tile_tris)
+    }
 
     // Setup the texture manager
     renderer.add_texture_from_png("res/sun.png", Some("sun"))?;
@@ -74,9 +80,5 @@ pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
         sdl2::ttf::FontStyle::BOLD,
     )?;
 
-    Ok(TileSets {
-        dwarf: ico_20.tile_tris,
-        sub: ico_80.tile_tris,
-        large: ico_320.tile_tris,
-    })
+    Ok(TileSets(tile_sets))
 }
