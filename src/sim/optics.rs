@@ -110,21 +110,27 @@ fn scattering(gas: Gas) -> f64 {
 fn aerosol(haze: Haze, column_mass: f64, gas_scale_height: f64) -> Option<Aerosol> {
     // the air over each m^2 of Titan's ground [kg]
     const TITAN_COLUMN_MASS: f64 = 1.467e5 / 1.352;
+    // titans smog straight down, how much light it scatters, and how far forward (Tomasko et al 2008)
+    const TITAN_DEPTH: [f64; 3] = [6.1, 8.1, 12.1];
+    const TITAN_ALBEDO: [f64; 3] = [0.95, 0.90, 0.78];
+    const TITAN_ASYMMETRY: f64 = 0.65;
 
     let (depth, albedo, asymmetry, height) = match haze {
         Haze::None => return None,
         // Mars between dust storms (Lemmon et al. 2015, Wolff et al. 2009, Tomasko et al. 1999)
         Haze::Dust => ([0.5; 3], [0.97, 0.92, 0.84], 0.67, 1.0),
-        // Titan (Tomasko et al. 2008), thicker air holds up more smog for longer
+        // thicker air holds up more smog for longer
         Haze::Tholin => {
             let share = column_mass / TITAN_COLUMN_MASS;
             (
-                [6.1, 8.1, 12.1].map(|d| d * share),
-                [0.95, 0.90, 0.78],
-                0.65,
+                TITAN_DEPTH.map(|d| d * share),
+                TITAN_ALBEDO,
+                TITAN_ASYMMETRY,
                 5.0,
             )
         }
+        // smog made from metal-rich air in the lab forms as fast as Titan's and has its colour (He et al. 2018)
+        Haze::Hydrocarbon => (TITAN_DEPTH, TITAN_ALBEDO, TITAN_ASYMMETRY, 5.0),
     };
     let scale_height = height * gas_scale_height;
     Some(Aerosol {
@@ -251,8 +257,8 @@ fn ir_absorption(gas: Gas) -> [f64; 3] {
 fn ir_haze(haze: Haze) -> [f64; 3] {
     match haze {
         Haze::None => [0.0; 3],
-        Haze::Dust => [1.0, 0.9, 0.6],       // (Wolff et al. 2009)
-        Haze::Tholin => [0.36, 0.20, 0.074], // (Tomasko et al. 2008)
+        Haze::Dust => [1.0, 0.9, 0.6], // (Wolff et al. 2009)
+        Haze::Tholin | Haze::Hydrocarbon => [0.36, 0.20, 0.074], // (Tomasko et al. 2008)
     }
 }
 

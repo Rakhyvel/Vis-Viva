@@ -70,7 +70,7 @@ pub enum Haze {
     None,
     Dust,
     Tholin,
-    // TODO: Hydrocarbon
+    Hydrocarbon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,6 +125,10 @@ pub fn giant(t_eq: f64, mass_earths: f64) -> Atmosphere {
     const GIANT_HELIUM: f64 = 0.136;
     // the max amount of methane a giant holds
     const MOST_METHANE: f64 = 0.04;
+    // the warmth at which metal rich air hides its beauty under smog (Brande et al 2024)
+    const HAZY_K: std::ops::Range<f64> = 500.0..800.0;
+    // how metal-rich a giant (like GJ 436b) has to be to make thick smog (Knutson et al. 2014)
+    const HAZY_METALS: f64 = 50.0;
 
     // smaller giants hold more heavier elements
     let enrichment = (4.0 * JUPITER_MASS / mass_earths).clamp(1.0, 100.0);
@@ -148,6 +152,11 @@ pub fn giant(t_eq: f64, mass_earths: f64) -> Atmosphere {
         Clouds::Methane => 1.5,
         _ => 1.0,
     };
+    let haze = if enrichment >= HAZY_METALS && HAZY_K.contains(&t_eq) {
+        Haze::Hydrocarbon
+    } else {
+        Haze::None
+    };
     Atmosphere {
         mix: mix_of(&[
             (Gas::Hydrogen, 1.0 - GIANT_HELIUM - methane),
@@ -158,7 +167,7 @@ pub fn giant(t_eq: f64, mass_earths: f64) -> Atmosphere {
         pressure,
         cover: 1.0,
         clouds,
-        haze: Haze::None,
+        haze,
     }
 }
 
