@@ -2,6 +2,7 @@ uniform vec3 u_camera_pos;
 uniform vec3 u_center; // the middle of the body
 uniform vec3 u_sun; // toward the sun, from the body
 uniform bool u_opaque_floor; // whether the floor hides what is under it, so the shell draws it
+uniform vec3 u_ground_albedo; // the average albedo of the bare ground
 
 in vec3 v_world_pos;
 out vec4 color;
@@ -33,7 +34,7 @@ void main() {
         float lit = max(dot(n, u_sun), 0.0);
         float footprint = pixel * end / u_radius / max(dot(n, -rd), 0.1);
         // give the decks some love
-        light += trans * floor_color(p, ROCK, footprint) * (lit * sun_transmittance(p, u_sun) + sky_light(p, u_sun));
+        light += trans * floor_color(p, u_ground_albedo, footprint) * (lit * sun_transmittance(p, u_sun) + sky_light(p, u_sun));
         color = vec4(tonemap(light), 1.0);
     } else {
         // premultiplied, so the air adds its light and lets through the rest

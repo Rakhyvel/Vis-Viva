@@ -5,7 +5,7 @@ uniform vec3 u_absorption;
 uniform float u_gas_height;
 uniform vec3 u_haze_extinction;
 uniform vec3 u_haze_albedo;
-uniform float u_haze_g;
+uniform vec3 u_haze_g;
 uniform float u_haze_height;
 uniform vec3 u_floor; // the albedo of what the air sits on
 uniform sampler2D u_transmittance_lut;
@@ -55,10 +55,10 @@ float phase_rayleigh(float mu) {
 }
 
 // How much the haze scatters at an angle with cosine mu from the sun, Cornette and Shanks 1992
-float phase_haze(float mu) {
-    float g2 = u_haze_g * u_haze_g;
+vec3 phase_haze(float mu) {
+    vec3 g2 = u_haze_g * u_haze_g;
     return 3.0 / (8.0 * PI) * ((1.0 - g2) * (1.0 + mu * mu))
-        / ((2.0 + g2) * pow(1.0 + g2 - 2.0 * u_haze_g * mu, 1.5));
+        / ((2.0 + g2) * pow(1.0 + g2 - 2.0 * u_haze_g * mu, vec3(1.5)));
 }
 
 // The distance at u from 0 to 1 along a ray from a to b, with the steps bunched up toward low where the air is thickest
@@ -140,7 +140,7 @@ vec3 scatter(vec3 ro, vec3 rd, float a, float b, vec3 sun, int steps, out vec3 t
     float low = clamp(-dot(ro, rd), a, b);
     float mu = dot(rd, sun);
     float phase_r = phase_rayleigh(mu);
-    float phase_h = phase_haze(mu);
+    vec3 phase_h = phase_haze(mu);
     trans = vec3(1.0);
     vec3 light = vec3(0.0);
     float t_prev = a;

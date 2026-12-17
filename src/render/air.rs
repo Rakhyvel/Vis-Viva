@@ -18,9 +18,11 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 
 use crate::{
     astro::units::METERS_PER_EARTH_RADIUS,
+    render::scene::ground_albedo,
     sim::{
         atmosphere::Atmosphere,
         bodies::{Body, Spin, TileMap},
+        geomes::TrueGeomes,
         optics::{Aerosol, CloudTops, Optics},
         weather,
         world_position::WorldPosition,
@@ -41,7 +43,7 @@ const GROUND_SIZE: (u32, u32) = (1024, 512);
 const TOP_SCALE_HEIGHTS: f64 = 14.0;
 /// how much bigger than the top of the air the shell mesh is, so its flat faces do not cut into the air
 const MESH_SLACK: f64 = 1.05;
-/// Gives a stand-in albedo for the ground, for the light that it bounces back up into the air
+/// Gives a stand-in albedo for the ground of a body without tiles
 pub(crate) const ROCK: [f64; 3] = [0.15; 3];
 
 /// The air of one body and its lookups
@@ -51,6 +53,7 @@ struct Shell {
     radius: f64,
     /// The radius of the top of the air, in Earth radii
     top: f64,
+    ground_albedo: [f64; 3],
     /// The albedo of what the air sits on
     floor: [f64; 3],
     /// Whether the floor hides what is under it, so the shell draws it
@@ -73,10 +76,11 @@ impl Shell {
         body: &Body,
         air: &Atmosphere,
         ground: Option<TextureId>,
+        ground_albedo: [f64; 3],
         renderer: &RenderContext,
     ) -> Result<Self, Error> {
         let optics = Optics::of(air, body.surface_gravity());
-        let (floor, opaque_floor) = floor_of(&optics, ground.is_some());
+        let (floor, opaque_floor) = floor_of(&optics, ground_albedo, ground.is_some());
         let (width, height) = TRANSMITTANCE_SIZE;
         Ok(Self {
             radius: body.body_radius,
@@ -92,6 +96,7 @@ impl Shell {
             )?,
             sky_light: renderer.create_render_target_with(SKY_LIGHT_SIZE, 1, TargetFormat::Hdr)?,
             ground,
+            ground_albedo,
             bands: weather::jets(
                 body.equilibrium_temperature(),
                 body.rotation_period_hours,
@@ -159,13 +164,17 @@ impl AirShells {
         // bodies with the same tiles share one ground lookup
         let mut grounds: HashMap<usize, TextureId> = HashMap::new();
         let mut shells = HashMap::new();
-        for (entity, (body, air, tiles)) in world.query::<(&Body, &Atmosphere, &TileMap)>().iter() {
+        for (entity, (body, air, tiles, geomes)) in world
+            .query::<(&Body, &Atmosphere, &TileMap, &TrueGeomes)>()
+            .iter()
+        {
             let ground = (!tiles.tris.is_empty()).then(|| {
                 *grounds
                     .entry(tiles.tris.len())
                     .or_insert_with(|| ground_texture(&tiles.tris, renderer))
             });
-            let shell = Shell::new(entity, body, air, ground, renderer)?;
+            let albedo = ground_albedo(geomes).unwrap_or(ROCK);
+            let shell = Shell::new(entity, body, air, ground, albedo, renderer)?;
             // the multiple scattering is worked out from the transmittance
             bake(
                 renderer,
@@ -344,9 +353,9 @@ fn top_of(optics: &Optics, radius: f64) -> f64 {
 }
 
 /// Get the color of the clouds and surface
-fn floor_of(optics: &Optics, tiled: bool) -> ([f64; 3], bool) {
+fn floor_of(optics: &Optics, ground: [f64; 3], tiled: bool) -> ([f64; 3], bool) {
     let hidden = optics.clouds.is_some_and(|tops| tops.cover == 1.0);
-    (optics.floor_under(ROCK), hidden || !tiled)
+    (optics.floor_under(ground), hidden || !tiled)
 }
 
 /// Get a seed for the weather, given the entity
@@ -371,7 +380,7 @@ fn upload(renderer: &RenderContext, program: ProgramId, shell: &Shell) {
     let haze = optics.haze.unwrap_or(Aerosol {
         extinction: [0.0; 3],
         albedo: [0.0; 3],
-        asymmetry: 0.0,
+        asymmetry: [0.0; 3],
         scale_height: optics.scale_height,
     });
     set_f32("u_radius", shell.radius);
@@ -381,8 +390,9 @@ fn upload(renderer: &RenderContext, program: ProgramId, shell: &Shell) {
     set_f32("u_gas_height", optics.scale_height / er);
     set_vec3("u_haze_extinction", to_vec3(haze.extinction, er));
     set_vec3("u_haze_albedo", to_vec3(haze.albedo, 1.0));
-    set_f32("u_haze_g", haze.asymmetry);
+    set_vec3("u_haze_g", to_vec3(haze.asymmetry, 1.0));
     set_f32("u_haze_height", haze.scale_height / er);
+    set_vec3("u_ground_albedo", to_vec3(shell.ground_albedo, 1.0));
     set_vec3("u_floor", to_vec3(shell.floor, 1.0));
 
     let tops = optics
@@ -423,7 +433,7 @@ mod tests {
             haze: haze_height.map(|scale_height| Aerosol {
                 extinction: [1e-5; 3],
                 albedo: [0.9; 3],
-                asymmetry: 0.6,
+                asymmetry: [0.6; 3],
                 scale_height,
             }),
             clouds,
@@ -452,7 +462,7 @@ mod tests {
             contrast: [0.0, 0.0, 0.0],
         };
         let optics = optics(5000.0, None, Some(deck));
-        assert_eq!(floor_of(&optics, true), (deck.albedo, true));
+        assert_eq!(floor_of(&optics, ROCK, true), (deck.albedo, true));
     }
 
     #[test]
@@ -462,11 +472,14 @@ mod tests {
             cover: 0.67,
             contrast: [0.0, 0.0, 0.0],
         };
-        let (floor, opaque) = floor_of(&optics(8400.0, None, Some(patchy)), true);
+        let (floor, opaque) = floor_of(&optics(8400.0, None, Some(patchy)), ROCK, true);
         assert!(!opaque);
         // the air bounces light off the clouds over the tiles
         assert!(ROCK[0] < floor[0] && floor[0] < patchy.albedo[0]);
-        assert_eq!(floor_of(&optics(8400.0, None, None), false), (ROCK, true));
+        assert_eq!(
+            floor_of(&optics(8400.0, None, None), ROCK, false),
+            (ROCK, true)
+        );
     }
 
     /// Gets how far the middle of the first tile dips under the ball, as a share of the radius
@@ -491,5 +504,18 @@ mod tests {
         assert!(dip(3) < dip(2) && dip(2) < dip(1) && dip(1) < dip(0));
         // about a third of a percent for the tiles of the largest bodies
         assert!((0.002..0.006).contains(&dip(3)));
+    }
+
+    #[test]
+    fn bright_ground_between_the_clouds_bounces_more_light_into_the_air() {
+        let patchy = CloudTops {
+            albedo: [0.8; 3],
+            cover: 0.5,
+            contrast: [0.0; 3],
+        };
+        let optics = optics(8400.0, None, Some(patchy));
+        let (rock, _) = floor_of(&optics, ROCK, true);
+        let (ice, _) = floor_of(&optics, [0.7; 3], true);
+        assert!(ice[0] > rock[0]);
     }
 }

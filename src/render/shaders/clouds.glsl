@@ -5,7 +5,6 @@ uniform float u_bands; // how many bands lie between the poles of a giant
 uniform float u_cells; // how many cells the air turns over in between the equator and a pole
 uniform vec3 u_seed; // a different place in the noise for each body
 
-const vec3 ROCK = vec3(0.15); // keep in sync with air.rs
 const float STRETCH = 6.0;
 const float DETAIL = 2.0;
 const float PERSISTENCE = 0.6;

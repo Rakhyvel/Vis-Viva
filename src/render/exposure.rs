@@ -9,7 +9,7 @@ use crate::{
         air::ROCK,
         camera::View,
         exposure,
-        scene::{geome_color, is_occluded},
+        scene::{geome_color, ground_albedo, is_occluded},
     },
     sim::{
         atmosphere::Atmosphere,
@@ -262,17 +262,6 @@ fn keys(world: &World) -> HashMap<Entity, f64> {
             Some((entity, luminance(look)))
         })
         .collect()
-}
-
-fn ground_albedo(geomes: &TrueGeomes) -> Option<[f64; 3]> {
-    if geomes.0.is_empty() {
-        return None;
-    }
-    let n = geomes.0.len() as f64;
-    Some(geomes.0.iter().fold([0.0; 3], |sum, stack| {
-        let color = geome_color(*stack);
-        std::array::from_fn(|c| sum[c] + (color[c] as f64 / 255.0).powf(2.2) / n)
-    }))
 }
 
 fn luminance(color: [f64; 3]) -> f64 {

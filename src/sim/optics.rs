@@ -23,7 +23,7 @@ pub struct Aerosol {
     /// How much a beam of the haze takes out per m
     pub extinction: [f64; 3],
     pub albedo: [f64; 3],
-    pub asymmetry: f64,
+    pub asymmetry: [f64; 3],
     pub scale_height: f64,
 }
 
@@ -65,7 +65,7 @@ impl Optics {
                     (
                         depth * haze.albedo[c],
                         depth * (1.0 - haze.albedo[c]),
-                        haze.asymmetry,
+                        haze.asymmetry[c],
                     )
                 });
             let scattered = gas_scattered + haze_scattered;
@@ -113,12 +113,12 @@ fn aerosol(haze: Haze, column_mass: f64, gas_scale_height: f64) -> Option<Aeroso
     // titans smog straight down, how much light it scatters, and how far forward (Tomasko et al 2008)
     const TITAN_DEPTH: [f64; 3] = [6.1, 8.1, 12.1];
     const TITAN_ALBEDO: [f64; 3] = [0.95, 0.90, 0.78];
-    const TITAN_ASYMMETRY: f64 = 0.65;
+    const TITAN_ASYMMETRY: [f64; 3] = [0.64, 0.65, 0.66];
 
     let (depth, albedo, asymmetry, height) = match haze {
         Haze::None => return None,
         // Mars between dust storms (Lemmon et al. 2015, Wolff et al. 2009, Tomasko et al. 1999)
-        Haze::Dust => ([0.5; 3], [0.97, 0.92, 0.84], 0.67, 1.0),
+        Haze::Dust => ([0.5; 3], [0.97, 0.92, 0.84], [0.69, 0.72, 0.76], 1.0),
         // thicker air holds up more smog for longer
         Haze::Tholin => {
             let share = column_mass / TITAN_COLUMN_MASS;
@@ -219,7 +219,7 @@ impl Infrared {
             optics.haze.map_or([0.0; 3], |aerosol| {
                 let green = aerosol.extinction[1] * aerosol.scale_height;
                 // light that the haze scatters forward still carries the bands of the ground (van de Hulst 1980)
-                let hiding = 1.0 - IR_HAZE_ALBEDO * aerosol.asymmetry;
+                let hiding = 1.0 - IR_HAZE_ALBEDO * aerosol.asymmetry[0]; // red's closest to IR
                 ir_haze(air.haze).map(|share| green * share * hiding)
             })
         };
@@ -375,5 +375,31 @@ mod tests {
     fn a_longer_path_through_the_air_reads_deeper_gas_bands() {
         let air = Infrared::of(&rocky(255.0, 288.0, 1.013), 9.81);
         assert!(air.through(&[0.0; 3], 6.0)[1] > air.through(&[0.0; 3], 2.0)[1]);
+    }
+
+    #[test]
+    fn haze_that_sends_a_colour_further_forward_sends_less_of_it_back() {
+        let optics = Optics {
+            rayleigh: [0.0; 3],
+            absorption: [0.0; 3],
+            scale_height: 1.0,
+            haze: Some(Aerosol {
+                extinction: [1.0; 3],
+                albedo: [0.9; 3],
+                asymmetry: [0.3, 0.6, 0.9],
+                scale_height: 1.0,
+            }),
+            clouds: None,
+        };
+        let [red, green, blue] = optics.reflectance([0.0; 3]);
+        assert!(red > green && green > blue);
+    }
+
+    #[test]
+    fn mars_dust_sends_blue_further_forward_than_red() {
+        let haze = Optics::of(&rocky(206.0, 210.0, 0.006), 3.72)
+            .haze
+            .expect("Mars has dust");
+        assert!(haze.asymmetry[2] > haze.asymmetry[0]);
     }
 }

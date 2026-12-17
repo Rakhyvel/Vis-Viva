@@ -237,6 +237,17 @@ pub(crate) fn geome_color(stack: GeomeStack) -> [u8; 3] {
     }
 }
 
+pub(crate) fn ground_albedo(geomes: &TrueGeomes) -> Option<[f64; 3]> {
+    if geomes.0.is_empty() {
+        return None;
+    }
+    let n = geomes.0.len() as f64;
+    Some(geomes.0.iter().fold([0.0; 3], |sum, stack| {
+        let color = geome_color(*stack);
+        std::array::from_fn(|c| sum[c] + (color[c] as f64 / 255.0).powf(2.2) / n)
+    }))
+}
+
 fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
 }
@@ -257,5 +268,20 @@ mod tests {
         let maria = geome_color(regolith_over(CrustGeome::Mafic));
         let highlands = geome_color(regolith_over(CrustGeome::Anorthositic));
         assert!(brightness(maria) < brightness(highlands));
+    }
+
+    #[test]
+    fn the_ground_albedo_is_the_average_of_the_tiles_in_linear_light() {
+        let bare = |crust| GeomeStack {
+            surface: None,
+            crust,
+            mantle: MantleGeome::Iron,
+        };
+        let albedo = |stacks| ground_albedo(&TrueGeomes(stacks)).expect("the body has tiles");
+        let ice = albedo(vec![bare(CrustGeome::Ice)]);
+        let basalt = albedo(vec![bare(CrustGeome::Basaltic)]);
+        let half = albedo(vec![bare(CrustGeome::Ice), bare(CrustGeome::Basaltic)]);
+        assert!((half[1] - (ice[1] + basalt[1]) / 2.0).abs() < 1e-12);
+        assert_eq!(ground_albedo(&TrueGeomes(vec![])), None);
     }
 }
