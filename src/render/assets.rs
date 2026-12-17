@@ -16,11 +16,6 @@ pub const ICOSPHERES: [&str; TileClass::FINEST as usize + 1] =
 
 pub fn load_assets(renderer: &RenderContext) -> Result<TileSets, Error> {
     // Add programs to the renderer
-    renderer.add_program_from_source(
-        include_str!("../shaders/starbox.vert"), // TODO: Move these
-        include_str!("../shaders/starbox.frag"),
-        Some("starbox"),
-    )?;
     let body = renderer.add_program_from_source(
         include_str!("shaders/body.vert"),
         glsl!(

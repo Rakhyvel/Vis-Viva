@@ -36,26 +36,28 @@ impl Starbox {
             dir -= normal * along_normal * galactic_concentration;
             let dir = dir.normalize();
 
-            // Stars in plane are brighter on average
-            let base_brightness = rng.gen::<f32>();
-            let plane_factor = 1.0 - along_normal.abs(); // 1.0 in plane, 0.0 at poles
-            let brightness = (base_brightness * (0.4 + 0.6 * plane_factor)).clamp(0.0, 1.0);
-
-            data.extend_from_slice(&[dir.x, dir.y, dir.z, brightness]);
+            let flux = star_flux(1.0 - rng.gen::<f32>());
+            data.extend_from_slice(&[dir.x, dir.y, dir.z, flux]);
         }
 
         Ok(Self {
             mesh: RawMesh::new(&data, &[3, 1], Primitive::Points),
             program: renderer.add_program_from_source(
                 include_str!("../shaders/starbox.vert"),
-                include_str!("../shaders/starbox.frag"),
+                glsl!("shaders/tonemap.glsl", "../shaders/starbox.frag"),
                 None,
             )?,
         })
     }
 
-    pub fn draw(&self, renderer: &RenderContext) {
+    pub fn draw(&self, renderer: &RenderContext, exposure: f32, star_scale: f32) {
         let view_proj = renderer.camera_view_proj();
+        renderer
+            .uniform(self.program, "u_exposure")
+            .set_f32(exposure);
+        renderer
+            .uniform(self.program, "u_star_scale")
+            .set_f32(star_scale);
         renderer
             .uniform(self.program, "u_view_matrix")
             .set_mat4(&view_proj.view);
@@ -71,8 +73,18 @@ impl Starbox {
                 depth_write: false,
                 culling: false,
                 shader_point_size: true,
+                premultiplied: true,
                 ..Default::default()
             },
         );
     }
+}
+
+fn star_flux(pick: f32) -> f32 {
+    const FAINTEST: f32 = 6.5;
+    const BRIGHTEST: f32 = -1.46;
+
+    const PER_MAGNITUDE: f32 = 0.47;
+    let magnitude = (FAINTEST + pick.log10() / PER_MAGNITUDE).max(BRIGHTEST);
+    10f32.powf(-0.4 * magnitude)
 }

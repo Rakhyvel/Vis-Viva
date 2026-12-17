@@ -18,6 +18,7 @@ use crate::{
         air::AirShells,
         assets::ICOSPHERES,
         camera::CameraRig,
+        exposure::star_scale,
         geology::{GeologyOverlay, GeologyTarget},
         starbox::Starbox,
     },
@@ -71,7 +72,10 @@ impl SceneRenderer {
             .shadow_pass(&mut self.light, |pass| self.models.draw_shadows(pass));
 
         app.renderer.clear(vec4(0.01, 0.01, 0.01, 1.0));
-        self.starbox.draw(&app.renderer);
+
+        let view = rig.view(app.renderer.aspect_ratio() as f64);
+        let star_scale = star_scale(&view, app.window_size.y as f64);
+        self.starbox.draw(&app.renderer, exposure, star_scale);
 
         let origin = rig.origin();
         let world: &World = world;

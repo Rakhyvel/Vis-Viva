@@ -27,6 +27,17 @@ const SWOOSH_SPEED: f64 = 4.0;
 const SWOOSH_MIN_S: f64 = 0.5;
 const SWOOSH_MAX_S: f64 = 2.0;
 
+/// where the camera is and which way it looks
+#[derive(Debug, Clone, Copy)]
+pub struct View {
+    pub eye: DVec3,
+    pub forward: DVec3,
+    pub right: DVec3,
+    pub up: DVec3,
+    /// tangent of half the view angle, across and up
+    pub half: (f64, f64),
+}
+
 pub struct CameraRig {
     /// Lower precision camera to delegate to
     inner: Camera,
@@ -185,8 +196,17 @@ impl CameraRig {
         )
     }
 
-    pub fn swoosh_progress(&self, app_seconds: f64) -> f64 {
-        ease_in_out(((app_seconds - self.transition_start) / self.swoosh_seconds).clamp(0.0, 1.0))
+    pub fn view(&self, aspect: f64) -> View {
+        let forward = (self.view_focus - self.origin.pos).normalize();
+        let right = forward.cross(&DVec3::z()).normalize();
+        let tan_up = (FOV_RAD / 2.0).tan();
+        View {
+            eye: self.origin.pos,
+            forward,
+            right,
+            up: right.cross(&forward),
+            half: (tan_up * aspect, tan_up),
+        }
     }
 }
 

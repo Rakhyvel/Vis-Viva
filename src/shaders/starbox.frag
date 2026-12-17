@@ -1,8 +1,7 @@
-#version 330 core
-
-in float v_brightness;
+in float v_light;
 out vec4 f_color;
 
 void main() {
-    f_color = vec4(vec3(v_brightness), v_brightness);
+    // no alpha, so the light of the star adds to what is behind it
+    f_color = vec4(tonemap(vec3(v_light)), 0.0);
 }

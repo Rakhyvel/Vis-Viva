@@ -266,14 +266,8 @@ impl Scene for Gameplay {
         let font = app.renderer.get_font_id_from_name("font").unwrap();
         app.renderer.set_font(font);
 
-        let focus = self
-            .selection
-            .selected_entity()
-            .and_then(|selected| focus_body(self.sim.world(), selected));
-        let progress = self.rig.swoosh_progress(app.seconds as f64);
-        let exposure = self
-            .exposure
-            .update(focus, self.selection.changed_at, progress);
+        let view = self.rig.view(app.renderer.aspect_ratio() as f64);
+        let exposure = self.exposure.update(self.sim.world(), &view, app.seconds);
 
         self.scene
             .render(self.sim.world_mut(), &self.rig, exposure, app);
