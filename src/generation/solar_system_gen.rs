@@ -1,7 +1,7 @@
 use std::f64::consts::{PI, TAU};
 
 use rand::{seq::SliceRandom, Rng, SeedableRng};
-use rand_distr::{Distribution, WeightedIndex};
+use rand_distr::{Distribution, Exp1, WeightedIndex};
 
 use crate::{
     astro::{
@@ -33,11 +33,6 @@ const ENVELOPE_BAR: f64 = 1e4;
 pub struct BodySystem {
     pub(crate) planet: (Body, State),
     pub(crate) moons: Vec<(Body, State)>,
-}
-
-struct MassCategory {
-    range: (f64, f64),
-    weight: f64,
 }
 
 enum AtmosClass {
@@ -107,24 +102,6 @@ const PLANET_SIZES: &[SizeBin] = &[
     },
 ];
 
-const MOON_MASS_CATEGORIES: &[MassCategory] = &[
-    // Teeny guys (Mimas, Enceladus)
-    MassCategory {
-        range: (0.03, 0.10),
-        weight: 10.0,
-    },
-    // Normal guys (Rhea, Triton, Europa)
-    MassCategory {
-        range: (0.10, 0.25),
-        weight: 6.0,
-    },
-    // BIG GUYS (the Moon, Io, Callisto, Titan, Ganymede)
-    MassCategory {
-        range: (0.25, 0.45),
-        weight: 2.0,
-    },
-];
-
 pub fn generate() -> (Vec<BodySystem>, usize) {
     let mut rng = rand::rngs::StdRng::from_entropy();
 
@@ -132,9 +109,6 @@ pub fn generate() -> (Vec<BodySystem>, usize) {
         let (planets, starter) = generate_system(&mut rng);
         let Some(starter) = starter else { continue };
 
-        if !all_moons_small(&planets) {
-            continue;
-        }
         if !has_planet(&planets, &[Category::SubEarth, Category::EarthLike], 1) {
             continue;
         }
@@ -181,7 +155,7 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
             SUN_MU,
         );
 
-        let plante_au = orbital_radius_au;
+        let planet_au = orbital_radius_au;
 
         let spacing = compute_spacing(rng, orbital_radius_au, planet.body_radius);
         orbital_radius_au += spacing;
@@ -190,20 +164,19 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
         let hill_sphere = orbital_radius_earth_radii
             * (planet.mass() / (3.0 * EARTH_MASSES_PER_SUN_MASS)).powf(1.0 / 3.0);
 
+        let synchronous = (planet.mu / planet.spin_rate().powi(2)).cbrt();
+        let orbits = moon_orbits(
+            rng,
+            roche_limit.max(synchronous),
+            hill_sphere * 0.5,
+            max_moons(planet.body_radius),
+        );
+        let masses = moon_masses(rng, &planet, planet_au, orbits.len());
+
         let mut moons = vec![];
-        let max = max_moons(planet.body_radius);
-        let mut moon_orbital_radius = rng.gen_range(2.0..4.0) * roche_limit;
-        while moon_orbital_radius < hill_sphere * 0.5 && moons.len() < max {
+        for (moon_orbital_radius, mass) in orbits.into_iter().zip(masses) {
             let ice_retention = tidal_ice_retention(moon_orbital_radius, roche_limit);
-            let size = Size::Radius(sample_radius_with_au(rng, MOON_MASS_CATEGORIES));
-            let mut moon = generate_planet(
-                rng,
-                plante_au,
-                size,
-                None,
-                None, // Overriden to be tidally locked later
-                ice_retention,
-            );
+            let mut moon = generate_moon(rng, planet_au, mass, ice_retention);
             let moon_initial_state = State::from_kepler(
                 moon_orbital_radius,
                 rng.gen_range(0.0..0.02),
@@ -214,22 +187,10 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
                 EphemerisTime::new(0),
                 planet.mu,
             );
-            // Set the moon to be tidally locked
+            // set the moon to be tidally locked
             moon.rotation_period_hours =
                 moon_initial_state.period(planet.mu).unwrap() * HOURS_PER_YEAR;
             moons.push((moon, moon_initial_state));
-            const RESONANCES: &[(f64, f64)] = &[
-                (2.0 / 1.0, 6.0), // 1.587
-                (3.0 / 2.0, 3.0), // 1.310
-                (5.0 / 3.0, 2.0), // 1.406
-                (5.0 / 2.0, 2.0), // 1.842
-                (7.0 / 4.0, 1.0), // 1.452
-                (3.0 / 1.0, 1.0), // 2.080
-            ];
-            let (period_ratio, _) = RESONANCES
-                .choose_weighted(&mut *rng, |(_, weight)| *weight)
-                .unwrap();
-            moon_orbital_radius *= period_ratio.powf(2.0 / 3.0);
         }
 
         planets.push(BodySystem {
@@ -303,6 +264,75 @@ fn generate_planet(
     }
 }
 
+fn moon_orbits(rng: &mut impl Rng, innermost: f64, outermost: f64, max: usize) -> Vec<f64> {
+    const RESONANCES: &[(f64, f64)] = &[
+        (2.0 / 1.0, 6.0), // 1.587
+        (3.0 / 2.0, 3.0), // 1.310
+        (5.0 / 3.0, 2.0), // 1.406
+        (5.0 / 2.0, 2.0), // 1.842
+        (7.0 / 4.0, 1.0), // 1.452
+        (3.0 / 1.0, 1.0), // 2.080
+    ];
+    let mut orbits = vec![];
+    let mut orbit = rng.gen_range(2.0..4.0) * innermost;
+    while orbit < outermost && orbits.len() < max {
+        orbits.push(orbit);
+        let (period_ratio, _) = RESONANCES
+            .choose_weighted(&mut *rng, |(_, weight)| *weight)
+            .expect("every resonance has a weight");
+        orbit *= period_ratio.powf(2.0 / 3.0);
+    }
+    orbits
+}
+
+fn moon_masses(
+    rng: &mut impl Rng,
+    planet: &Body,
+    orbital_radius_au: f64,
+    count: usize,
+) -> Vec<f64> {
+    // how much a gas giants' moons add up to its mass, (Uranus, Saturn), (Canup and Ward 2006)
+    const GIANT_SHARE: (f64, f64) = (1.0e-4, 2.5e-4);
+    // how often a planet with ground has a moon at least half as eavy as the Moon from giant impacts (Elser et al. 2011)
+    const IMPACT_CHANCE: f64 = 1.0 / 12.0;
+    const MOON_SHARE: f64 = 0.0123;
+
+    if has_envelope(planet.body_radius, orbital_radius_au) {
+        // give gas giants moons based on their mass
+        let total = planet.mass() * rng.gen_range(GIANT_SHARE.0.ln()..GIANT_SHARE.1.ln()).exp();
+        let weights: Vec<f64> = (0..count).map(|_| rng.sample(Exp1)).collect();
+        let sum: f64 = weights.iter().sum();
+        weights.iter().map(|weight| total * weight / sum).collect()
+    } else if count > 0 && rng.gen_bool(IMPACT_CHANCE) {
+        // impacts give moons near the share of the Moon, some lighter and some heavier
+        vec![planet.mass() * MOON_SHARE * rng.gen_range(0.5f64.ln()..2.0f64.ln()).exp()]
+    } else {
+        // no moons for you!
+        vec![]
+    }
+}
+
+fn generate_moon(rng: &mut impl Rng, dist_from_sun: f64, mass: f64, ice_retention: f64) -> Body {
+    let guess = (mass * EARTH_DENSITY_G_CM3 / 1.9).cbrt();
+    let first = generate_planet(
+        rng,
+        dist_from_sun,
+        Size::Radius(guess),
+        None,
+        None,
+        ice_retention,
+    );
+    let radius = guess * (mass / first.mass()).cbrt();
+    generate_planet(
+        rng,
+        dist_from_sun,
+        Size::Radius(radius),
+        Some(first.core_mass_fraction),
+        None,
+        ice_retention,
+    )
+}
+
 fn max_moons(body_radius: f64) -> usize {
     (8.0 * (1.0 - (-body_radius / 5.0).exp())).round() as usize
 }
@@ -313,24 +343,6 @@ fn has_planet(planets: &[BodySystem], categories: &[Category], thresh: usize) ->
         .filter(|p| categories.contains(&p.planet.0.category))
         .count();
     count >= thresh
-}
-
-fn all_moons_small(planets: &Vec<BodySystem>) -> bool {
-    for system in planets {
-        let limit = if system.planet.0.is_giant() {
-            2.5e-4
-        } else {
-            0.015
-        };
-        let planet_mass = system.planet.0.mass();
-        for moon in &system.moons {
-            let moon_mass = moon.0.mass();
-            if moon_mass / planet_mass > limit {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 /// Make smaller planets a bit more eccentric
@@ -444,23 +456,6 @@ fn has_magnetic_field(
     body_radius > 0.7 && core_mass_fraction > 0.25 && rotation_period_hours < 100.0
 }
 
-fn sample_radius_with_au(rng: &mut impl Rng, category_dist: &[MassCategory]) -> f64 {
-    // Compute cumulative weights
-    let total_weight: f64 = category_dist.iter().map(|c| c.weight).sum();
-    let mut roll = rng.gen_range(0.0..total_weight);
-
-    let mut radius = 0.0;
-    for cat in category_dist {
-        if roll <= cat.weight {
-            radius = rng.gen_range(cat.range.0..cat.range.1);
-            break;
-        }
-        roll -= cat.weight;
-    }
-
-    radius
-}
-
 fn sample_size(rng: &mut impl Rng, orbital_radius_au: f64, neighbor: Option<f64>) -> Size {
     const CHOICES: usize = 6;
     match neighbor {
@@ -565,6 +560,7 @@ fn compute_spacing(rng: &mut impl Rng, orbital_radius_au: f64, radius: f64) -> f
     orbital_radius_au * base * radius_boost
 }
 
+/// if the planet is covered in gas
 fn has_envelope(radius: f64, orbital_radius_au: f64) -> bool {
     // only planets bigger than this close in keep their hydrogen (Fulton et al. 2017)
     const ROCKY: f64 = 1.9;
@@ -795,5 +791,57 @@ mod tests {
         assert!((spin / orbit_hours(0.05) - 1.0).abs() < 1e-9);
         let cold = spinning_planet(1.0, Size::GiantMass(JUPITER.0), 10.0);
         assert!(spin_after_tides(&mut rng, &cold, 1.0, 0.0) < 10.1);
+    }
+
+    /// Gets many systems of planets and their moons
+    fn many_systems() -> Vec<BodySystem> {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(5);
+        (0..300).flat_map(|_| generate_system(&mut rng).0).collect()
+    }
+
+    #[test]
+    fn every_moon_goes_around_slower_than_its_planet_spins() {
+        for system in many_systems() {
+            for (moon, _) in &system.moons {
+                assert!(moon.rotation_period_hours > system.planet.0.rotation_period_hours);
+            }
+        }
+    }
+
+    #[test]
+    fn the_moons_of_a_giant_add_up_to_about_a_ten_thousandth_of_its_mass() {
+        for system in many_systems() {
+            let planet = system.planet.0;
+            if !planet.is_giant() || system.moons.is_empty() {
+                continue;
+            }
+            let moons: f64 = system.moons.iter().map(|(moon, _)| moon.mass()).sum();
+            assert!((0.9e-4..2.8e-4).contains(&(moons / planet.mass())));
+        }
+    }
+
+    #[test]
+    fn about_one_planet_with_ground_in_twelve_has_a_moon_about_as_heavy_for_it_as_the_moon() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(6);
+        let earth = spinning_planet(1.0, Size::Radius(1.0), 24.0);
+        let moons: Vec<Vec<f64>> = (0..12_000)
+            .map(|_| moon_masses(&mut rng, &earth, 1.0, 3))
+            .collect();
+        let with_moon = moons.iter().filter(|masses| !masses.is_empty()).count();
+        assert!((0.07..0.1).contains(&(with_moon as f64 / moons.len() as f64)));
+        assert!(moons.iter().all(|masses| masses.len() <= 1));
+        for mass in moons.iter().flatten() {
+            assert!((0.006..0.025).contains(&(mass / earth.mass())));
+        }
+    }
+
+    #[test]
+    fn a_moon_gets_the_mass_it_was_drawn_with_whether_it_keeps_its_ice_or_not() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        // Ganymede
+        for ice_retention in [1.0, 0.0] {
+            let moon = generate_moon(&mut rng, 5.2, 0.0248, ice_retention);
+            assert!((moon.mass() / 0.0248 - 1.0).abs() < 0.03);
+        }
     }
 }
