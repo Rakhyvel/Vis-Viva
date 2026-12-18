@@ -27,6 +27,9 @@ const NEPTUNE: (f64, f64) = (17.15, 3.86);
 const SATURN: (f64, f64) = (95.16, 9.14);
 const JUPITER: (f64, f64) = (317.8, 10.97);
 
+/// the pressure that hydrogen around a sub-neptune meets its rock (Young et al 2004)
+const ENVELOPE_BAR: f64 = 1e4;
+
 pub struct BodySystem {
     pub(crate) planet: (Body, State),
     pub(crate) moons: Vec<(Body, State)>,
@@ -138,9 +141,6 @@ pub fn generate() -> (Vec<BodySystem>, usize) {
         if !has_planet(&planets, &[Category::MiniNeptune, Category::GasGiant], 3) {
             continue;
         }
-        if !no_stripped(&planets) {
-            continue;
-        }
         if planets.len() < 5 {
             continue;
         }
@@ -248,6 +248,8 @@ fn generate_planet(
     ice_retention: f64,
 ) -> Body {
     let body_radius = size.radius();
+    let envelope = has_envelope(body_radius, dist_from_sun);
+    let category = categorize_planet(body_radius, envelope);
     let core_mass_fraction =
         core_mass_fraction.unwrap_or(sample_core_mass_fraction(rng, dist_from_sun));
     let volatiles = sample_ice_fraction(dist_from_sun, body_radius) * ice_retention;
@@ -255,23 +257,26 @@ fn generate_planet(
     // oxygen binds to iron in development and prevents it from sinking to the core
     let crustal_metals = (BULK_IRON - core_mass_fraction).max(0.0) * (1.0 - volatiles);
     let density = match size {
-        Size::Radius(_) => estimate_density(body_radius, f_iron, volatiles),
+        Size::Radius(_) => estimate_density(category, body_radius, f_iron, volatiles),
         Size::GiantMass(mass) => EARTH_DENSITY_G_CM3 * mass / body_radius.powi(3),
     };
     let rotation_period_hours =
         rotation_period_hours.unwrap_or(sample_rotation_period_hours(rng, body_radius));
-    let category = categorize_planet(body_radius);
     let magnetic_field: bool =
         has_magnetic_field(body_radius, core_mass_fraction, rotation_period_hours);
     let t_eq = calculate_bare_temperature(dist_from_sun);
-    let atmos_pressure: f64 = sample_atmos_pressure(
-        rng,
-        magnetic_field,
-        body_radius,
-        density,
-        t_eq,
-        dist_from_sun,
-    );
+    let atmos_pressure: f64 = if envelope {
+        ENVELOPE_BAR
+    } else {
+        sample_atmos_pressure(
+            rng,
+            magnetic_field,
+            body_radius,
+            density,
+            t_eq,
+            dist_from_sun,
+        )
+    };
     let temperature = apply_greenhouse(t_eq, atmos_pressure);
 
     pub fn mass(density: f64, body_radius: f64) -> f64 {
@@ -326,12 +331,6 @@ fn all_moons_small(planets: &Vec<BodySystem>) -> bool {
     true
 }
 
-fn no_stripped(planets: &[BodySystem]) -> bool {
-    planets
-        .iter()
-        .all(|p| !p.planet.0.is_giant() || p.planet.0.gaseous())
-}
-
 /// Make smaller planets a bit more eccentric
 fn sample_eccentricity(rng: &mut impl Rng, body_radius: f64) -> f64 {
     let max_e = 0.20 / (0.5 + body_radius).powf(0.35);
@@ -359,9 +358,7 @@ fn sample_core_mass_fraction(rng: &mut impl Rng, orbital_radius_au: f64) -> f64 
     (base + variation).clamp(0.05, 0.7)
 }
 
-fn estimate_density(body_radius: f64, f_iron: f64, f_ice: f64) -> f64 {
-    let category = categorize_planet(body_radius);
-
+fn estimate_density(category: Category, body_radius: f64, f_iron: f64, f_ice: f64) -> f64 {
     let f_rock = 1.0 - f_iron - f_ice;
 
     let base = mix_density(f_iron, f_rock, f_ice);
@@ -500,7 +497,7 @@ fn sample_atmos_pressure(
     t_eq: f64,
     orbital_radius_au: f64,
 ) -> f64 {
-    if t_eq < 80.0 && body_radius < 1.9 {
+    if t_eq < 80.0 {
         // Nothing's really gaseous down here
         return 10f64.powf(rng.gen_range(-8.0..-4.0));
     }
@@ -540,16 +537,34 @@ fn compute_spacing(rng: &mut impl Rng, orbital_radius_au: f64, radius: f64) -> f
     orbital_radius_au * base * radius_boost
 }
 
-fn categorize_planet(radius: f64) -> Category {
+fn has_envelope(radius: f64, orbital_radius_au: f64) -> bool {
+    // only planets bigger than this close in keep their hydrogen (Fulton et al. 2017)
+    const ROCKY: f64 = 1.9;
+    // half ice and half rock this big weighs about ten earths, enough to pull in gas (Leger et al. 2004, Pollack et al. 1996)
+    const ICY: f64 = 2.3;
+
+    radius
+        >= if orbital_radius_au < ICE_LINE_AU {
+            ROCKY
+        } else {
+            ICY
+        }
+}
+
+fn categorize_planet(radius: f64, envelope: bool) -> Category {
+    if envelope {
+        return if radius < 4.0 {
+            Category::MiniNeptune
+        } else {
+            Category::GasGiant
+        };
+    }
+
     match radius {
         (0.0..0.3) => Category::Dwarf,
         (0.3..0.8) => Category::SubEarth,
         (0.8..1.5) => Category::EarthLike,
-        (1.5..1.9) => Category::SuperEarth,
-        (1.9..4.0) => Category::MiniNeptune,
-        (4.0..15.0) => Category::GasGiant,
-        (15.0..20.0) => Category::SuperGasGiant,
-        _ => Category::Star,
+        _ => Category::SuperEarth,
     }
 }
 
@@ -560,6 +575,8 @@ fn mix_density(f_iron: f64, f_rock: f64, f_ice: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use crate::sim::atmosphere::{Atmosphere, Gas};
+
     use super::*;
 
     fn planet_at(au: f64, ice_retention: f64) -> Body {
@@ -657,5 +674,52 @@ mod tests {
         assert!((neptune.mass() / NEPTUNE.0 - 1.0).abs() < 1e-6);
         // Neptune is 1.64 g/cm^3
         assert!((1.6..1.7).contains(&neptune.density));
+    }
+
+    /// Gets the planets of many systems
+    fn many_planets() -> Vec<Body> {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(4);
+        (0..300)
+            .flat_map(|_| generate_system(&mut rng).0)
+            .map(|system| system.planet.0)
+            .collect()
+    }
+
+    fn breathes_hydrogen(planet: &Body) -> bool {
+        Atmosphere::of(planet).is_some_and(|air| air.fraction(Gas::Hydrogen) > 0.0)
+    }
+
+    #[test]
+    fn planets_too_big_for_ice_and_rock_are_wrapped_in_hydrogen() {
+        assert!(!has_envelope(1.8, 0.5));
+        assert!(has_envelope(2.0, 0.5));
+        // past the ice line, ice makes planets bigger without gas
+        assert!(!has_envelope(2.0, 10.0));
+        assert!(has_envelope(2.5, 10.0));
+    }
+
+    #[test]
+    fn every_giant_is_gaseous_under_the_air_of_a_giant() {
+        for planet in many_planets().iter().filter(|planet| planet.is_giant()) {
+            assert!(planet.gaseous() && breathes_hydrogen(planet));
+        }
+    }
+
+    #[test]
+    fn no_planet_has_both_ground_and_the_air_of_a_giant() {
+        for planet in many_planets() {
+            assert!(!(planet.tile_class().is_some() && breathes_hydrogen(&planet)));
+        }
+    }
+
+    #[test]
+    fn a_planet_past_the_ice_line_too_light_to_pull_in_gas_is_a_ball_of_ice_and_rock() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        let ice_world = generate_planet(&mut rng, 10.0, Size::Radius(2.0), None, None, 1.0);
+        assert_eq!(ice_world.category, Category::SuperEarth);
+        assert!(!breathes_hydrogen(&ice_world));
+        assert!(ice_world.volatiles > 0.2);
+        // an ocean planet twice the size of Earth weighs about six Earths (Leger et al. 2004)
+        assert!((4.0..8.0).contains(&ice_world.mass()));
     }
 }
