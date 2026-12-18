@@ -10,6 +10,7 @@ use crate::sim::{
 
 /// any chance below this adds too much to a tile to be worked out
 const NEGLIGIBLE: f64 = 1e-6;
+/// Thickest air the sensors guess, about the thickness of Venus's atmo
 const THICKEST_BAR: f64 = 100.0;
 
 /// What kind of atmosphere a body might have
@@ -21,19 +22,28 @@ pub struct AirGuess {
     pub infrared: Infrared,
 }
 
-/// What the sensors know about the atmosphere of a body
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AtmoHypothesis {
+    pub guess: AirGuess,
+    /// The chance of this hypothesis before any readings
+    pub log_prior: f64,
+    /// The chance of this hypothesis after the readings so far
+    pub posterior: f64,
+}
+
+/// What the sensors know about the atmosphere of a body, and what gets reused from one update to a next
 pub struct KnownAtmosphere {
-    /// all possible hypotheses for the atmosphere, and their probability
-    pub guesses: Vec<(AirGuess, f64)>,
-    /// has a sensor even read the atmo for this body yet?
+    /// all possible hypotheses for the atmosphere
+    atmo_hypos: Vec<AtmoHypothesis>,
+    /// whether any sensor has read the body yet
     pub read: bool,
 
-    /// the kinds of stack that the fits are for
-    kinds: Vec<usize>,
-    /// the fit of each tile
-    fits: Vec<TileFit>,
-    /// the chances that the knowledge of every tile was last worked out with
-    shown: Vec<f64>,
+    /// the geome stacks for the tiles that have been read, and what each instrument reads from them
+    model: StackModel,
+    /// how well each class of stacks explains each tile, under each air hypothesis
+    tile_likelihoods: Vec<TileLikelihood>,
+    /// the air posterior that the stripes on the globe were last worked out with
+    displayed_air_posterior: Vec<f64>,
     /// the tile that the next update starts fitting from
     next: usize,
 }
@@ -47,55 +57,63 @@ impl KnownAtmosphere {
     }
 
     fn guessing(guesses: Vec<AirGuess>) -> Self {
-        let even = 1.0 / guesses.len() as f64;
+        // even prior for all the guesses
+        let log_prior = -(guesses.len() as f64).ln();
         Self {
-            guesses: guesses.into_iter().map(|guess| (guess, even)).collect(),
+            atmo_hypos: guesses
+                .into_iter()
+                .map(|guess| AtmoHypothesis {
+                    guess,
+                    log_prior,
+                    posterior: log_prior.exp(),
+                })
+                .collect(),
             read: false,
-            kinds: vec![],
-            fits: vec![],
-            shown: vec![],
+            model: StackModel::new(&Observations::default()),
+            tile_likelihoods: vec![],
+            displayed_air_posterior: vec![],
             next: 0,
         }
     }
 
-    /// get the least likely and most likely air guesses
+    /// get the thinnest and thickest air guesses that are still likely
     pub fn likely_range(&self) -> (AirGuess, AirGuess) {
         const TAIL: f64 = 0.05;
         let mut below = 0.0;
         let mut low = None;
-        let mut high = self.guesses[0].0;
-        for (guess, chance) in &self.guesses {
-            // keep resetting to the highest guess, just below 1-TAIL
+        let mut high = self.atmo_hypos[0].guess;
+        for atmo_hypo in &self.atmo_hypos {
+            // keep moving the top of the range until the sum passes 1-TAIL
             if below < 1.0 - TAIL {
-                high = *guess;
+                high = atmo_hypo.guess;
             }
-            below += chance;
+            below += atmo_hypo.posterior;
 
-            // latch the lowest guess when above TAIL
+            // the bottom of the range is the first guess that takes the sum past TAIL
             if low.is_none() && below > TAIL {
-                low = Some(*guess)
+                low = Some(atmo_hypo.guess)
             }
         }
         (low.expect("the chances add up to one"), high)
     }
 
     pub fn likeliest(&self) -> AirGuess {
-        self.guesses
+        self.atmo_hypos
             .iter()
-            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .max_by(|a, b| a.posterior.total_cmp(&b.posterior))
             .expect("gotta be at least one guess")
-            .0
+            .guess
     }
 }
 
-/// how well each kind of stack fits the readings of one tile
+/// how well each equivalence class of geome stacks explains the readings of one tile, under each air hypo
 #[derive(Clone, Default)]
-struct TileFit {
-    /// the tile's reading's weight when it was fit
+struct TileLikelihood {
+    /// the total weight of the tile's readings when this was worked out
     weight: f64,
-    /// log likelihood of each kind of stack, for each air guess
-    kinds: Vec<Vec<f64>>,
-    /// log likelihood of the readings, for each air guess
+    /// log P(readings | class, air), for each air hypothesis and then each class
+    class_log_likelihoods: Vec<Vec<f64>>,
+    /// log P(readings | air) for each air hypo
     evidence: Vec<f64>,
 }
 
@@ -125,143 +143,185 @@ fn air_guesses(t_eq: f64, gravity: f64) -> Vec<AirGuess> {
         .collect()
 }
 
-/// A possible config a tile could have
-struct Stacks {
-    all: Vec<GeomeStack>,
-    bands: Vec<(Instrument, Vec<Vec<Band>>)>,
-    /// indices into `bands` for unique bands
-    kinds: Vec<usize>,
-    /// how many bands the corresponding index in `kinds` holds
-    counts: Vec<f64>,
-    /// index into `kinds` of each stack
-    kind_of: Vec<usize>,
+/// A set of geome stacks, that read the same for the sensor
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StackClass {
+    /// index in `StackModel::stacks` if one stack of the class
+    representative: usize,
+    /// how many stacks the class holds
+    cardinality: f64,
 }
 
-impl Stacks {
+/// every possible geome stack a tile could have, what each instrument reads from each stack, which stacks look alike
+struct StackModel {
+    stacks: Vec<GeomeStack>,
+    /// for each instrument, the bands it reads from each stack. Same order as `stacks`
+    signatures: Vec<(Instrument, Vec<Vec<Band>>)>,
+    equiv_class: Vec<StackClass>,
+    /// index into `equiv_class` of the class of each stack
+    class_of_stack: Vec<usize>,
+}
+
+impl StackModel {
     fn new(observations: &Observations) -> Self {
-        let all = GeomeStack::all();
-        // what would the instruments read from all the possible geomes
-        let bands: Vec<(Instrument, Vec<Vec<Band>>)> = observations
+        let stacks = GeomeStack::all();
+        // the signatures that instruments read from each stack
+        let signatures: Vec<(Instrument, Vec<Vec<Band>>)> = observations
             .0
             .keys()
             .map(|&instrument| {
-                let bands = all
+                let bands = stacks
                     .iter()
                     .map(|stack| instrument.signature(stack))
                     .collect();
                 (instrument, bands)
             })
             .collect();
-        let mut kinds: Vec<usize> = vec![];
-        let mut counts: Vec<f64> = vec![];
-        let mut kind_of: Vec<usize> = vec![];
-        for s in 0..all.len() {
-            let same = |k: &usize| bands.iter().all(|(_, b)| b[*k] == b[s]);
-            match kinds.iter().position(same) {
-                // oh yeah ive seen this band its at i
-                Some(i) => {
-                    counts[i] += 1.0;
-                    kind_of.push(i);
+
+        // Setup the stack equivalence classes
+        let mut equiv_class: Vec<StackClass> = vec![];
+        let mut class_of_stack = Vec::with_capacity(stacks.len());
+        for s in 0..stacks.len() {
+            let reads_the_same = |class: &StackClass| {
+                signatures
+                    .iter()
+                    .all(|(_, bands)| bands[class.representative] == bands[s])
+            };
+            match equiv_class.iter().position(reads_the_same) {
+                // already seen this stack, put it in the rep's class
+                Some(rep) => {
+                    equiv_class[rep].cardinality += 1.0;
+                    class_of_stack.push(rep);
                 }
 
-                // never seen this band in my life
+                // new stack, setup new class for it
                 None => {
-                    kind_of.push(kinds.len());
-                    kinds.push(s);
-                    counts.push(1.0);
+                    class_of_stack.push(equiv_class.len());
+                    equiv_class.push(StackClass {
+                        representative: s,
+                        cardinality: 1.0,
+                    })
                 }
             }
         }
         Self {
-            all,
-            bands,
-            kinds,
-            counts,
-            kind_of,
+            stacks,
+            signatures,
+            equiv_class,
+            class_of_stack,
         }
+    }
+
+    fn is_built_for(&self, observations: &Observations) -> bool {
+        let lengths_match = self.signatures.len() == observations.0.len();
+        // the observations don't contain a strange new instrument
+        let instruments_match = self
+            .signatures
+            .iter()
+            .all(|(instrument, _)| observations.0.contains_key(instrument));
+
+        lengths_match && instruments_match
+    }
+
+    fn prior(&self) -> Vec<(GeomeStack, f64)> {
+        // same chance for each stack, before any readings
+        let even = 1.0 / self.stacks.len() as f64;
+        self.stacks.iter().map(|&stack| (stack, even)).collect()
     }
 }
 
-/// Gives the probability of each geome stack on a tile, from the sensor readings of that tile
-pub fn posterior(
+/// get the probablity of the observations for each air hypothesis, then each class of stacks
+fn class_log_likelihoods(
+    model: &StackModel,
     observations: &Observations,
     tile: u32,
-    airs: &[(AirGuess, f64)],
-) -> Vec<(GeomeStack, f64)> {
-    let stacks = Stacks::new(observations);
-    mixed(&fit_kinds(observations, tile, &stacks, airs), &stacks, airs)
+    atmo_hypo: &[AtmoHypothesis],
+) -> Vec<Vec<f64>> {
+    atmo_hypo
+        .iter()
+        .map(|atmo_hypo| log_likelihood(model, observations, tile, atmo_hypo))
+        .collect()
 }
 
-fn fit_kinds(
-    observations: &Observations,
-    tile: u32,
-    stacks: &Stacks,
-    airs: &[(AirGuess, f64)],
-) -> Vec<Vec<f64>> {
-    airs.iter()
-        .map(|(guess, _)| {
-            log_likelihood(observations, tile, stacks, &stacks.kinds, &guess.infrared)
+/// Calculate P(stack | readings) for every stack
+fn marginalize_air(
+    class_log_likelihoods: &[Vec<f64>],
+    model: &StackModel,
+    atmo_hypos: &[AtmoHypothesis],
+) -> Vec<(GeomeStack, f64)> {
+    // start off with zero probability in each class
+    let mut class_chances = vec![0.0; model.equiv_class.len()];
+
+    // check each possible atmosphere
+    for (log_likelihoods, atmo_hypo) in class_log_likelihoods.iter().zip(atmo_hypos) {
+        if atmo_hypo.posterior < NEGLIGIBLE {
+            continue; // air hypo not likely enough to be worth it
+        }
+
+        // calc the probability of each class, giving more weight to larger classes
+        let log_joint: Vec<f64> = log_likelihoods
+            .iter()
+            .zip(&model.equiv_class)
+            .map(|(log, class)| log + class.cardinality.ln())
+            .collect();
+
+        // increment the total probability for each class
+        for (total, p) in class_chances.iter_mut().zip(normalized(&log_joint)) {
+            *total += atmo_hypo.posterior * p;
+        }
+    }
+
+    // the skipped hypos leave the total a little short of one, so scale it back up
+    let total: f64 = class_chances.iter().sum();
+    model
+        .stacks
+        .iter()
+        .zip(&model.class_of_stack)
+        .map(|(&stack, &c)| {
+            let class = model.equiv_class[c];
+            (stack, class_chances[c] / (class.cardinality * total))
         })
         .collect()
 }
 
-fn mixed(kinds: &[Vec<f64>], stacks: &Stacks, airs: &[(AirGuess, f64)]) -> Vec<(GeomeStack, f64)> {
-    let mut chances = vec![0.0; stacks.kinds.len()];
-    for (fit, (_, chance)) in kinds.iter().zip(airs) {
-        if *chance < NEGLIGIBLE {
-            continue; // not worth working out
-        }
-        // a kind that holds more stacks is likelier
-        let logs: Vec<f64> = fit
-            .iter()
-            .zip(&stacks.counts)
-            .map(|(log, n)| log + n.ln())
-            .collect();
-        for (total, p) in chances.iter_mut().zip(normalized(&logs)) {
-            *total += chance * p;
-        }
-    }
-    // removed negligible airs leave the rest a little short
-    let total: f64 = chances.iter().sum();
-    stacks
-        .all
-        .iter()
-        .zip(&stacks.kind_of)
-        .map(|(&stack, &kind)| (stack, chances[kind] / (stacks.counts[kind] * total)))
-        .collect()
-}
-
-/// Gives the log of the probability of the readings of `tile`
+/// Calculate log P(readings | class, air) for each class of stacks, under one air hypothesis
 fn log_likelihood(
+    model: &StackModel,
     observations: &Observations,
     tile: u32,
-    stacks: &Stacks,
-    picks: &[usize],
-    air: &Infrared,
+    atmo_hypo: &AtmoHypothesis,
 ) -> Vec<f64> {
-    let mut logs = vec![0.0; picks.len()];
-    for (instrument, bands) in &stacks.bands {
+    let air = &atmo_hypo.guess.infrared;
+    let mut logs = vec![0.0; model.equiv_class.len()];
+
+    // process each instrument
+    for (instrument, bands) in &model.signatures {
         let seen = &observations.0[instrument][tile as usize];
         if seen.weight == 0.0 {
             continue;
         }
-        let noise = instrument.noise().powi(2) / seen.weight;
-        // ground only
+
+        let sensor_noise = instrument.noise().powi(2) / seen.weight;
+        // what the sensor reads over a ground that reflects nothing
         let a = air.through(&vec![0.0; seen.mean.len()], seen.airmass);
-        // how much light the air absorbs, not including the ground
+        // how much more the sensor reads over a ground that reflects it all
         let b: Vec<f64> = air
             .through(&vec![1.0; seen.mean.len()], seen.airmass)
             .iter()
             .zip(&a)
             .map(|(top, a)| top - a)
             .collect();
-        for (log, &s) in logs.iter_mut().zip(picks) {
-            for (i, (band, z)) in bands[s].iter().zip(&seen.mean).enumerate() {
-                // predict the observed spectrum
+
+        for (log, class) in logs.iter_mut().zip(&model.equiv_class) {
+            let signature = &bands[class.representative];
+            for (i, (band, z)) in signature.iter().zip(&seen.mean).enumerate() {
+                // predict what the sensor should read when looking through the air
                 let mean = a[i] + b[i] * band.mean;
                 // the noise we'd get from the surface and just from the sensor
-                let variance = (b[i] * band.sigma).powi(2) + noise;
-                *log -= 0.5 * ((z - mean).powi(2) / variance + variance.ln());
+                let variance = (b[i] * band.sigma).powi(2) + sensor_noise;
+                let innovation = z - mean;
+                // the log of the Gaussian density, without the class bias
+                *log -= 0.5 * (innovation.powi(2) / variance + variance.ln());
             }
         }
     }
@@ -277,46 +337,57 @@ fn normalized(logs: &[f64]) -> Vec<f64> {
     weights.into_iter().map(|weight| weight / total).collect()
 }
 
-fn log_mean_exp(logs: &[f64], counts: &[f64]) -> f64 {
+/// Calculate log P(readings | air), as the log of the likelihood averaged over every stack
+fn log_mean_exp(logs: &[f64], classes: &[StackClass]) -> f64 {
+    // for numerical accuracy
     let best = logs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let sum: f64 = logs
         .iter()
-        .zip(counts)
-        .map(|(log, n)| n * (log - best).exp())
+        .zip(classes)
+        .map(|(log, class)| class.cardinality * (log - best).exp())
         .sum();
-    best + (sum / counts.iter().sum::<f64>()).ln()
+    let num_stacks: f64 = classes.iter().map(|class| class.cardinality).sum();
+    // the average (shifted by best)
+    best + (sum / num_stacks).ln()
 }
 
-/// Refit the tiles that changed, and return them
-fn refit(observations: &Observations, stacks: &Stacks, known: &mut KnownAtmosphere) -> Vec<u32> {
+/// Work out the likelihoods of the tiles who get new readings
+fn refit(observations: &Observations, known: &mut KnownAtmosphere) -> Vec<u32> {
     // the most tiles that one update fits
     const MOST_FITS: usize = 64;
 
+    // get the number of msrs from the most prolific instrument
     let count = observations.0.values().map(Vec::len).max().unwrap_or(0);
 
-    if known.kinds != stacks.kinds || known.fits.len() != count {
-        known.kinds = stacks.kinds.clone();
-        known.fits = vec![TileFit::default(); count];
+    // a new instrument changes which stacks look alike
+    if !known.model.is_built_for(observations) {
+        // start the model and every likelihood over
+        known.model = StackModel::new(observations);
+        known.tile_likelihoods.clear();
     }
+    known
+        .tile_likelihoods
+        .resize(count, TileLikelihood::default());
 
     let mut changed = vec![];
     for step in 0..count {
-        let tile = (known.next + step) % count;
+        let tile = (known.next + step) % count; // pick up at the next tile
         let weight: f64 = observations
             .0
             .values()
             .map(|tiles| tiles[tile].weight)
             .sum();
-        if weight == known.fits[tile].weight {
+        if weight == known.tile_likelihoods[tile].weight {
             continue;
         }
-        let kinds = fit_kinds(observations, tile as u32, stacks, &known.guesses);
-        let fit = &mut known.fits[tile];
-        fit.evidence = kinds
+        let likelihoods =
+            class_log_likelihoods(&known.model, observations, tile as u32, &known.atmo_hypos);
+        let fit = &mut known.tile_likelihoods[tile];
+        fit.evidence = likelihoods
             .iter()
-            .map(|logs| log_mean_exp(logs, &stacks.counts))
+            .map(|logs| log_mean_exp(logs, &known.model.equiv_class))
             .collect();
-        fit.kinds = kinds;
+        fit.class_log_likelihoods = likelihoods;
         fit.weight = weight;
         changed.push(tile as u32);
         if changed.len() == MOST_FITS {
@@ -328,24 +399,29 @@ fn refit(observations: &Observations, stacks: &Stacks, known: &mut KnownAtmosphe
     changed
 }
 
-fn update_air(
-    observations: &Observations,
-    stacks: &Stacks,
-    known: &mut KnownAtmosphere,
-) -> Vec<u32> {
-    let changed = refit(observations, stacks, known);
-    let seen: Vec<&TileFit> = known.fits.iter().filter(|fit| fit.weight > 0.0).collect();
+/// update the air posterior from every tile read so far
+fn update_air(observations: &Observations, known: &mut KnownAtmosphere) -> Vec<u32> {
+    let changed = refit(observations, known);
+    let seen: Vec<&TileLikelihood> = known
+        .tile_likelihoods
+        .iter()
+        .filter(|fit| fit.weight > 0.0)
+        .collect();
     known.read = !seen.is_empty();
 
     // get the log likelihood for each air hypothesis, given all the seen tiles
-    let logs: Vec<f64> = (0..known.guesses.len())
-        .map(|air| seen.iter().map(|fit| fit.evidence[air]).sum())
+    let log_posterior: Vec<f64> = known
+        .atmo_hypos
+        .iter()
+        .enumerate()
+        .map(|(h, atmo_hypo)| {
+            atmo_hypo.log_prior + seen.iter().map(|fit| fit.evidence[h]).sum::<f64>()
+        })
         .collect();
-    let probs = normalized(&logs);
 
     // update each air hypothesis's probability
-    for ((_, chance), p) in known.guesses.iter_mut().zip(probs) {
-        *chance = p;
+    for (atmo_hypo, p) in known.atmo_hypos.iter_mut().zip(normalized(&log_posterior)) {
+        atmo_hypo.posterior = p;
     }
 
     changed
@@ -404,20 +480,23 @@ pub fn update_known_geomes(world: &World, body: Entity) {
         .get::<&mut KnownGeomes>(body)
         .expect("every body has KnownGeomes");
     // The stacks, air and prior are the same for every tile
-    let stacks = Stacks::new(&observations);
-    let changed = update_air(&observations, &stacks, &mut air);
-    let prior = posterior(&Observations::default(), 0, &air.guesses);
+    // let stacks = Stacks::new(&observations);
+    let changed = update_air(&observations, &mut air);
+    let prior = air.model.prior();
 
-    let new_probs = air.shown.len() != air.guesses.len();
+    let new_probs = air.displayed_air_posterior.len() != air.atmo_hypos.len();
     let big_change = air
-        .guesses
+        .atmo_hypos
         .iter()
-        .zip(&air.shown)
-        .any(|((_, now), then)| (now - then).abs() > STEADY);
-    let shifted = new_probs || big_change;
-    let tiles: Vec<u32> = if shifted {
+        .zip(&air.displayed_air_posterior)
+        .any(|(atmo_hypo, then)| (atmo_hypo.posterior - then).abs() > STEADY);
+    let tiles: Vec<u32> = if new_probs || big_change {
         // redo all the stripes, all the tiles have changed, the world is in chaos
-        air.shown = air.guesses.iter().map(|(_, chance)| *chance).collect();
+        air.displayed_air_posterior = air
+            .atmo_hypos
+            .iter()
+            .map(|atmo_hypo| atmo_hypo.posterior)
+            .collect();
         (0..known.0.len() as u32).collect()
     } else {
         changed
@@ -425,10 +504,11 @@ pub fn update_known_geomes(world: &World, body: Entity) {
 
     // update the changed tile's stripes
     for tile in tiles {
-        known.0[tile as usize] = match air.fits.get(tile as usize) {
-            Some(fit) if fit.weight > 0.0 => {
-                layers(&mixed(&fit.kinds, &stacks, &air.guesses), &prior)
-            }
+        known.0[tile as usize] = match air.tile_likelihoods.get(tile as usize) {
+            Some(fit) if fit.weight > 0.0 => layers(
+                &marginalize_air(&fit.class_log_likelihoods, &air.model, &air.atmo_hypos),
+                &prior,
+            ),
             _ => Layer::ALL.map(|_| Knowledge::Unmapped),
         }
     }
@@ -502,10 +582,13 @@ fn stripes(mut geomes: Vec<(Geome, f64)>) -> Vec<Stripe> {
 
 /// true if two lists give each geome the same probability
 fn is_same(a: &[(Geome, f64)], b: &[(Geome, f64)]) -> bool {
-    a.iter().all(|(geome, p)| {
-        b.iter()
-            .any(|(other, q)| other == geome && (p - q).abs() < SAME)
-    })
+    let each_in = |from: &[(Geome, f64)], to: &[(Geome, f64)]| {
+        from.iter().all(|(geome, p)| {
+            to.iter()
+                .any(|(other, q)| other == geome && (p - q).abs() < SAME)
+        })
+    };
+    each_in(a, b) && each_in(b, a)
 }
 
 /// How much of a body each kind of paint covers, as a part of the whole body
@@ -586,16 +669,29 @@ mod tests {
         )
     }
 
-    /// Gives the one air that clear readings need, no air at all
-    fn clear() -> Vec<(AirGuess, f64)> {
-        vec![(air_guesses(250.0, 9.81)[0], 1.0)]
+    fn posterior(
+        observations: &Observations,
+        tile: u32,
+        atmo_hypos: &[AtmoHypothesis],
+    ) -> Vec<(GeomeStack, f64)> {
+        let model = StackModel::new(observations);
+        let likelihoods = class_log_likelihoods(&model, observations, tile, atmo_hypos);
+        marginalize_air(&likelihoods, &model, atmo_hypos)
+    }
+
+    fn clear() -> Vec<AtmoHypothesis> {
+        vec![AtmoHypothesis {
+            guess: air_guesses(250.0, 9.81)[0],
+            log_prior: 0.0,
+            posterior: 1.0,
+        }]
     }
 
     /// Get what the sensors know about each layer of tile `tile`, in order of `Layer::ALL`
     pub fn tile_knowledge(
         observations: &Observations,
         tile: u32,
-        airs: &[(AirGuess, f64)],
+        atmo_hypos: &[AtmoHypothesis],
         prior: &[(GeomeStack, f64)],
     ) -> [Knowledge; 3] {
         let mapped = observations
@@ -605,7 +701,7 @@ mod tests {
         if !mapped {
             return Layer::ALL.map(|_| Knowledge::Unmapped);
         }
-        layers(&posterior(observations, tile, airs), prior)
+        layers(&posterior(observations, tile, atmo_hypos), prior)
     }
 
     #[test]
@@ -761,7 +857,7 @@ mod tests {
     #[test]
     fn updating_a_body_brings_its_known_geomes_up_to_date() {
         let mut world = World::new();
-        let air = KnownAtmosphere::guessing(vec![clear()[0].0]);
+        let air = KnownAtmosphere::guessing(vec![clear()[0].guess]);
         let body = world.spawn((fresh_mare(10.0), KnownGeomes::unmapped(1), air));
         update_known_geomes(&world, body);
         let known = world.get::<&KnownGeomes>(body).unwrap();
@@ -822,7 +918,7 @@ mod tests {
 
     /// Weighs up the air guesses of `known` from all of `observations` at once
     fn weigh_air(observations: &Observations, known: &mut KnownAtmosphere) {
-        update_air(observations, &Stacks::new(observations), known);
+        update_air(observations, known);
     }
 
     #[test]
@@ -845,12 +941,12 @@ mod tests {
         weigh_air(&observations, &mut known);
         assert_eq!(known.likeliest(), truth);
 
-        let mafic = |airs: &[(AirGuess, f64)]| {
-            share(&posterior(&observations, 0, airs), |s| {
+        let mafic = |atmo_hypos: &[AtmoHypothesis]| {
+            share(&posterior(&observations, 0, atmo_hypos), |s| {
                 s.crust == CrustGeome::Mafic
             })
         };
-        assert!(mafic(&known.guesses) > 0.9);
+        assert!(mafic(&known.atmo_hypos) > 0.9);
         // a classifier that takes the air to be clear calls it something else
         assert!(mafic(&clear()) < 0.5);
     }
@@ -868,12 +964,12 @@ mod tests {
     #[test]
     fn the_likely_range_runs_from_the_thinnest_to_the_thickest_air_that_holds_real_chance() {
         let mut known = KnownAtmosphere::guessing(air_guesses(255.0, 9.81));
-        for (i, (_, chance)) in known.guesses.iter_mut().enumerate() {
-            *chance = if i == 5 || i == 7 { 0.5 } else { 0.0 };
+        for (i, atmo_hypo) in known.atmo_hypos.iter_mut().enumerate() {
+            atmo_hypo.posterior = if i == 5 || i == 7 { 0.5 } else { 0.0 };
         }
         let (low, high) = known.likely_range();
-        assert_eq!(low, known.guesses[5].0);
-        assert_eq!(high, known.guesses[7].0);
+        assert_eq!(low, known.atmo_hypos[5].guess);
+        assert_eq!(high, known.atmo_hypos[7].guess);
     }
 
     #[test]
@@ -892,7 +988,7 @@ mod tests {
         let body_with = |first: f64| {
             let mut observations = read_through(&Infrared::CLEAR, &ground);
             observations.0.get_mut(&Instrument::IrSpectrometer).unwrap()[0].weight = first * PASS;
-            let air = KnownAtmosphere::guessing(vec![clear()[0].0]);
+            let air = KnownAtmosphere::guessing(vec![clear()[0].guess]);
             (observations, KnownGeomes::unmapped(2), air)
         };
         let mut world = World::new();
@@ -912,5 +1008,47 @@ mod tests {
         update_known_geomes(&world, fresh);
         assert_ne!(known(&world, body), once);
         assert_eq!(known(&world, body), known(&world, fresh));
+    }
+
+    #[test]
+    fn two_lists_are_the_same_only_if_each_holds_every_geome_of_the_other() {
+        let mafic = (Geome::Crust(CrustGeome::Mafic), 0.5);
+        let ice = (Geome::Crust(CrustGeome::Ice), 0.5);
+        assert!(is_same(&[mafic, ice], &[ice, mafic]));
+        assert!(!is_same(&[mafic], &[mafic, ice]));
+        assert!(!is_same(&[mafic, ice], &[mafic]));
+    }
+
+    #[test]
+    fn with_no_readings_every_stack_is_in_one_class() {
+        let model = StackModel::new(&Observations::default());
+        assert_eq!(model.equiv_class.len(), 1);
+        assert_eq!(model.equiv_class[0].cardinality, model.stacks.len() as f64);
+    }
+
+    #[test]
+    fn the_ir_spectrometer_cannot_tell_mantles_apart_so_every_class_holds_all_of_them() {
+        let model = StackModel::new(&fresh_mare(1.0));
+        let mantles = MantleGeome::ALL.len() as f64;
+        assert!(model
+            .equiv_class
+            .iter()
+            .all(|class| class.cardinality % mantles == 0.0));
+        let total: f64 = model
+            .equiv_class
+            .iter()
+            .map(|class| class.cardinality)
+            .sum();
+        assert_eq!(total, model.stacks.len() as f64);
+    }
+
+    #[test]
+    fn with_no_readings_the_air_posterior_is_the_prior() {
+        let mut known = KnownAtmosphere::guessing(air_guesses(255.0, 9.81));
+        // make one guess twice as likely as the others before any readings
+        known.atmo_hypos[3].log_prior += 2.0f64.ln();
+        update_air(&Observations::default(), &mut known);
+        let atmo_hypos = &known.atmo_hypos;
+        assert!((atmo_hypos[3].posterior / atmo_hypos[4].posterior - 2.0).abs() < 1e-9);
     }
 }
