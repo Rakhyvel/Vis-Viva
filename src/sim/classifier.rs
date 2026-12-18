@@ -2,7 +2,7 @@ use hecs::{Entity, World};
 
 use crate::sim::{
     atmosphere::{rocky, Atmosphere, THINNEST_BAR},
-    bodies::{greenhouse_factor, Body, GASEOUS_BAR},
+    bodies::{greenhouse_factor, Body},
     geomes::{Geome, GeomeStack, Layer},
     optics::Infrared,
     sensor::{Band, Instrument, Observations},
@@ -10,6 +10,7 @@ use crate::sim::{
 
 /// any chance below this adds too much to a tile to be worked out
 const NEGLIGIBLE: f64 = 1e-6;
+const THICKEST_BAR: f64 = 100.0;
 
 /// What kind of atmosphere a body might have
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,7 +101,8 @@ struct TileFit {
 
 /// Get every possible guess the sensors could give for a body
 fn air_guesses(t_eq: f64, gravity: f64) -> Vec<AirGuess> {
-    const STEPS: usize = 16;
+    const STEPS: usize = 25;
+
     let none = AirGuess {
         pressure: 0.0,
         temperature: t_eq,
@@ -110,7 +112,7 @@ fn air_guesses(t_eq: f64, gravity: f64) -> Vec<AirGuess> {
     std::iter::once(none)
         .chain((0..=STEPS).map(|i| {
             let pressure =
-                THINNEST_BAR * (GASEOUS_BAR / THINNEST_BAR).powf(i as f64 / STEPS as f64);
+                THINNEST_BAR * (THICKEST_BAR / THINNEST_BAR).powf(i as f64 / STEPS as f64);
             let temperature = t_eq * greenhouse_factor(pressure);
             let air = rocky(t_eq, temperature, pressure);
             AirGuess {
@@ -827,7 +829,7 @@ mod tests {
     fn the_guesses_go_from_no_air_to_the_thickest_air_that_still_shows_tiles() {
         let guesses = air_guesses(255.0, 9.81);
         assert_eq!(guesses[0].air, None);
-        assert!((guesses.last().unwrap().pressure - GASEOUS_BAR).abs() < 1e-9);
+        assert!((guesses.last().unwrap().pressure - THICKEST_BAR).abs() < 1e-9);
         assert!(guesses
             .windows(2)
             .all(|pair| pair[0].pressure < pair[1].pressure));

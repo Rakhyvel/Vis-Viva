@@ -93,9 +93,7 @@ impl Atmosphere {
         }
         let t_eq = body.equilibrium_temperature();
         Some(match body.category {
-            Category::MiniNeptune | Category::GasGiant | Category::SuperGasGiant => {
-                giant(t_eq, body.mass())
-            }
+            Category::MiniNeptune | Category::GasGiant => giant(t_eq, body.mass()),
             _ => rocky(t_eq, body.temperature, body.atmos_pressure),
         })
     }
