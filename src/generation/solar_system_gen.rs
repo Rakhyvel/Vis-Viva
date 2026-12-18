@@ -1,6 +1,7 @@
 use std::f64::consts::PI;
 
 use rand::{seq::SliceRandom, Rng, SeedableRng};
+use rand_distr::{Distribution, WeightedIndex};
 
 use crate::{
     astro::{
@@ -15,7 +16,16 @@ const DENSITY_IRON_G_CM3: f64 = 7.8;
 const DENSITY_ROCK_G_CM3: f64 = 3.5;
 const DENSITY_ICE_G_CM3: f64 = 0.92;
 
+const EARTH_DENSITY_G_CM3: f64 = 5.51;
+
 const BULK_IRON: f64 = 0.35; // rocky bodies are about a third iron overall
+
+const ICE_LINE_AU: f64 = 2.0; // for a sun-like star, which we assume
+
+// the (mass, radius) of key planets, relative to earth
+const NEPTUNE: (f64, f64) = (17.15, 3.86);
+const SATURN: (f64, f64) = (95.16, 9.14);
+const JUPITER: (f64, f64) = (317.8, 10.97);
 
 pub struct BodySystem {
     pub(crate) planet: (Body, State),
@@ -34,36 +44,63 @@ enum AtmosClass {
     Runaway,
 }
 
-const PLANET_MASS_CATEGORIES: &[MassCategory] = &[
-    // Dwarf
-    MassCategory {
-        range: (0.1, 0.3),
-        weight: 4.0,
+#[derive(Debug, Clone, Copy)]
+enum Size {
+    Radius(f64),
+    GiantMass(f64),
+}
+
+impl Size {
+    fn radius(self) -> f64 {
+        match self {
+            Size::Radius(radius) => radius,
+            Size::GiantMass(mass) => giant_radius(mass),
+        }
+    }
+}
+
+struct SizeBin {
+    /// the range of body radii, or None for giant
+    radii: Option<(f64, f64)>,
+    /// how likely these are
+    weight: (f64, f64),
+}
+
+const PLANET_SIZES: &[SizeBin] = &[
+    // dwarfs, which seldom last close in, but many lie out past the giants like Pluto
+    SizeBin {
+        radii: Some((0.1, 0.3)),
+        weight: (2.0, 6.0),
     },
-    // Sub earth
-    MassCategory {
-        range: (0.3, 0.8),
-        weight: 10.0,
+    // Mercury to Mars
+    SizeBin {
+        radii: Some((0.3, 0.8)),
+        weight: (14.0, 5.0),
     },
-    // Earth-like
-    MassCategory {
-        range: (0.8, 1.5),
-        weight: 10.0,
+    // Earths and super-Earths, the first of the two peaks close in (Fulton et al. 2017)
+    SizeBin {
+        radii: Some((0.8, 1.5)),
+        weight: (14.0, 3.0),
     },
-    // Super Earth
-    MassCategory {
-        range: (1.5, 1.9),
-        weight: 7.0,
+    // starlight strips the air from planets this size, so few are left close in (Fulton et al. 2017)
+    SizeBin {
+        radii: Some((1.5, 1.9)),
+        weight: (2.5, 1.0),
     },
-    // Mini-Neptune
-    MassCategory {
-        range: (1.9, 4.0),
-        weight: 12.0,
+    // sub-Neptunes, the second peak
+    SizeBin {
+        radii: Some((1.9, 3.0)),
+        weight: (10.0, 3.0),
     },
-    // Gas giant
-    MassCategory {
-        range: (4.0, 11.7),
-        weight: 7.0,
+    // few planets close in are bigger than three Earths (Kite et al. 2019)
+    SizeBin {
+        radii: Some((3.0, 4.0)),
+        weight: (1.5, 2.0),
+    },
+    // giants, common past the ice line like those of the Sun, and rare close in once neighbours pull the sizes (Cumming et al. 2008)
+    SizeBin {
+        radii: None,
+        weight: (6.0, 20.0),
     },
 ];
 
@@ -119,28 +156,14 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
     let mut orbital_radius_au = rng.gen_range(0.1..0.4); // in AU
     while orbital_radius_au < 35.0 {
         let orbital_radius_earth_radii = orbital_radius_au * EARTH_RADII_PER_AU;
-        let planet = if (3.0..5.0).contains(&orbital_radius_au) && starter.is_none() {
+        let size = if (3.0..5.0).contains(&orbital_radius_au) && starter.is_none() {
             starter = Some(planets.len());
-            generate_planet(
-                rng,
-                orbital_radius_au,
-                PLANET_MASS_CATEGORIES,
-                Some(4.0),
-                None,
-                None,
-                1.0,
-            )
+            Size::GiantMass(NEPTUNE.0)
         } else {
-            generate_planet(
-                rng,
-                orbital_radius_au,
-                PLANET_MASS_CATEGORIES,
-                None,
-                None,
-                None,
-                1.0,
-            )
+            let neighbor = planets.last().map(|inner| inner.planet.0.body_radius);
+            sample_size(rng, orbital_radius_au, neighbor)
         };
+        let planet = generate_planet(rng, orbital_radius_au, size, None, None, 1.0);
         let planet_inclination =
             (6.0f64 / (0.5 + planet.body_radius)).to_radians() * rng.gen::<f64>().powf(2.0);
         let planet_eccentricity = sample_eccentricity(rng, planet.body_radius);
@@ -170,11 +193,11 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
         let mut moon_orbital_radius = rng.gen_range(2.0..4.0) * roche_limit;
         while moon_orbital_radius < hill_sphere * 0.5 && moons.len() < max {
             let ice_retention = tidal_ice_retention(moon_orbital_radius, roche_limit);
+            let size = Size::Radius(sample_radius_with_au(rng, MOON_MASS_CATEGORIES));
             let mut moon = generate_planet(
                 rng,
                 plante_au,
-                MOON_MASS_CATEGORIES,
-                None,
+                size,
                 None,
                 None, // Overriden to be tidally locked later
                 ice_retention,
@@ -219,20 +242,22 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
 fn generate_planet(
     rng: &mut impl Rng,
     dist_from_sun: f64,
-    category_dist: &[MassCategory],
-    body_radius: Option<f64>,
+    size: Size,
     core_mass_fraction: Option<f64>,
     rotation_period_hours: Option<f64>,
     ice_retention: f64,
 ) -> Body {
-    let body_radius = body_radius.unwrap_or(sample_radius_with_au(rng, category_dist));
+    let body_radius = size.radius();
     let core_mass_fraction =
         core_mass_fraction.unwrap_or(sample_core_mass_fraction(rng, dist_from_sun));
     let volatiles = sample_ice_fraction(dist_from_sun, body_radius) * ice_retention;
     let f_iron = core_mass_fraction * (1.0 - volatiles);
     // oxygen binds to iron in development and prevents it from sinking to the core
     let crustal_metals = (BULK_IRON - core_mass_fraction).max(0.0) * (1.0 - volatiles);
-    let density = estimate_density(body_radius, f_iron, volatiles);
+    let density = match size {
+        Size::Radius(_) => estimate_density(body_radius, f_iron, volatiles),
+        Size::GiantMass(mass) => EARTH_DENSITY_G_CM3 * mass / body_radius.powi(3),
+    };
     let rotation_period_hours =
         rotation_period_hours.unwrap_or(sample_rotation_period_hours(rng, body_radius));
     let category = categorize_planet(body_radius);
@@ -250,8 +275,7 @@ fn generate_planet(
     let temperature = apply_greenhouse(t_eq, atmos_pressure);
 
     pub fn mass(density: f64, body_radius: f64) -> f64 {
-        let earth_density = 5.51;
-        (density / earth_density) * body_radius.powi(3)
+        (density / EARTH_DENSITY_G_CM3) * body_radius.powi(3)
     }
     let mu = G * mass(density, body_radius);
 
@@ -354,13 +378,13 @@ fn estimate_density(body_radius: f64, f_iron: f64, f_ice: f64) -> f64 {
             base * compression
         }
         Category::MiniNeptune => (3.0 - 0.81 * (body_radius - 1.9)).max(0.5),
-        Category::GasGiant => 0.7 + 0.05 * (body_radius - 4.0),
-        Category::SuperGasGiant | Category::Star => 1.0 + 0.1 * (body_radius - 15.0),
+        Category::GasGiant | Category::SuperGasGiant | Category::Star => {
+            unreachable!("a giant gets its density from its mass")
+        }
     }
 }
 
 fn sample_ice_fraction(dist_from_sun: f64, body_radius: f64) -> f64 {
-    const ICE_LINE_AU: f64 = 2.0;
     const DELIVERED_WATER: f64 = 2e-4; // from comets n stuff
 
     if dist_from_sun <= ICE_LINE_AU {
@@ -410,6 +434,58 @@ fn sample_radius_with_au(rng: &mut impl Rng, category_dist: &[MassCategory]) -> 
     }
 
     radius
+}
+
+fn sample_size(rng: &mut impl Rng, orbital_radius_au: f64, neighbor: Option<f64>) -> Size {
+    const CHOICES: usize = 6;
+    match neighbor {
+        // planets close in are about the same as their neighbors (Weiss et al. 2018)
+        Some(neighbor) if orbital_radius_au < ICE_LINE_AU => {
+            let gap = |size: &Size| (size.radius() / neighbor).ln().abs();
+            (0..CHOICES)
+                .map(|_| draw_size(rng, orbital_radius_au))
+                .min_by(|a, b| gap(a).total_cmp(&gap(b)))
+                .expect("there is at least one choice")
+        }
+
+        _ => draw_size(rng, orbital_radius_au),
+    }
+}
+
+fn draw_size(rng: &mut impl Rng, orbital_radius_au: f64) -> Size {
+    let inner = orbital_radius_au < ICE_LINE_AU;
+    let weights = PLANET_SIZES
+        .iter()
+        .map(|bin| if inner { bin.weight.0 } else { bin.weight.1 });
+    let bin = &PLANET_SIZES[WeightedIndex::new(weights)
+        .expect("every kind of planet has a weight")
+        .sample(rng)];
+    match bin.radii {
+        Some((low, high)) => Size::Radius((rng.gen_range(low.ln()..high.ln())).exp()),
+
+        None => Size::GiantMass(sample_giant_mass(rng)),
+    }
+}
+
+fn sample_giant_mass(rng: &mut impl Rng) -> f64 {
+    const HEAVIEST: f64 = 13.0 * JUPITER.0;
+    const SLOPE: f64 = -0.3; // how fast giants get fewer at each step in the log of the mass (Cumming et al. 2008)
+    let (light, heavy) = (NEPTUNE.0.powf(SLOPE), HEAVIEST.powf(SLOPE));
+    (light + rng.gen::<f64>() * (heavy - light)).powf(1.0 / SLOPE)
+}
+
+fn giant_radius(mass: f64) -> f64 {
+    let between = |(m0, r0): (f64, f64), (m1, r1): (f64, f64)| {
+        r0 * (mass / m0).powf((r1 / r0).ln() / (m1 / m0).ln())
+    };
+    if mass < SATURN.0 {
+        between(NEPTUNE, SATURN)
+    } else if mass < JUPITER.0 {
+        between(SATURN, JUPITER)
+    } else {
+        // more mass just gets squeezed, they don't get bigger (Fortney et al. 2007)
+        JUPITER.1
+    }
 }
 
 fn calculate_bare_temperature(orbital_radius_au: f64) -> f64 {
@@ -488,15 +564,7 @@ mod tests {
 
     fn planet_at(au: f64, ice_retention: f64) -> Body {
         let mut rng = rand::rngs::StdRng::seed_from_u64(0);
-        generate_planet(
-            &mut rng,
-            au,
-            PLANET_MASS_CATEGORIES,
-            Some(0.5),
-            None,
-            None,
-            ice_retention,
-        )
+        generate_planet(&mut rng, au, Size::Radius(0.5), None, None, ice_retention)
     }
 
     #[test]
@@ -512,5 +580,82 @@ mod tests {
         assert!(icy.volatiles > 0.0);
         assert_eq!(dry.volatiles, 0.0);
         assert!(icy.crustal_metals < dry.crustal_metals);
+    }
+
+    /// Gets the sizes of many planets at `au`, each next to an inner `neighbour`
+    fn sizes(au: f64, neighbour: Option<f64>) -> Vec<Size> {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(1);
+        (0..20_000)
+            .map(|_| sample_size(&mut rng, au, neighbour))
+            .collect()
+    }
+
+    /// Gets the share of `sizes` with a radius in `low..high`, for each step in the log of the radius
+    fn per_log_radius(sizes: &[Size], low: f64, high: f64) -> f64 {
+        let inside = sizes
+            .iter()
+            .filter(|size| (low..high).contains(&size.radius()))
+            .count();
+        inside as f64 / sizes.len() as f64 / (high / low).ln()
+    }
+
+    fn giant_share(sizes: &[Size]) -> f64 {
+        let giants = sizes
+            .iter()
+            .filter(|size| matches!(size, Size::GiantMass(_)))
+            .count();
+        giants as f64 / sizes.len() as f64
+    }
+
+    #[test]
+    fn giants_are_rare_close_in_but_common_past_the_ice_line() {
+        // next to an Earth, like most planets close in
+        assert!(giant_share(&sizes(0.5, Some(1.0))) < 0.05);
+        assert!(giant_share(&sizes(10.0, Some(1.0))) > 0.4);
+    }
+
+    #[test]
+    fn close_in_planets_are_scarce_between_the_super_earths_and_the_sub_neptunes() {
+        let sizes = sizes(0.5, None);
+        let valley = per_log_radius(&sizes, 1.5, 1.9);
+        assert!(valley < 0.6 * per_log_radius(&sizes, 0.8, 1.5));
+        assert!(valley < 0.6 * per_log_radius(&sizes, 1.9, 3.0));
+    }
+
+    #[test]
+    fn close_in_planets_lean_toward_the_size_of_their_neighbour() {
+        let mean_log_radius = |neighbour| {
+            let sizes = sizes(0.5, Some(neighbour));
+            sizes.iter().map(|size| size.radius().ln()).sum::<f64>() / sizes.len() as f64
+        };
+        assert!(mean_log_radius(2.5) > mean_log_radius(0.5) + 0.3);
+    }
+
+    #[test]
+    fn about_half_of_giants_are_lighter_than_saturn() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(2);
+        let masses: Vec<f64> = (0..20_000).map(|_| sample_giant_mass(&mut rng)).collect();
+        let light = masses.iter().filter(|&&mass| mass < SATURN.0).count();
+        assert!((0.45..0.55).contains(&(light as f64 / masses.len() as f64)));
+        assert!(masses
+            .iter()
+            .all(|&mass| (NEPTUNE.0..=13.0 * JUPITER.0).contains(&mass)));
+    }
+
+    #[test]
+    fn the_giants_of_the_sun_get_their_own_radii_and_heavier_ones_stay_the_size_of_jupiter() {
+        for (mass, radius) in [NEPTUNE, SATURN, JUPITER] {
+            assert!((giant_radius(mass) - radius).abs() < 1e-9);
+        }
+        assert_eq!(giant_radius(10.0 * JUPITER.0), JUPITER.1);
+    }
+
+    #[test]
+    fn a_giant_keeps_the_mass_that_it_was_drawn_with() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        let neptune = generate_planet(&mut rng, 30.0, Size::GiantMass(NEPTUNE.0), None, None, 1.0);
+        assert!((neptune.mass() / NEPTUNE.0 - 1.0).abs() < 1e-6);
+        // Neptune is 1.64 g/cm^3
+        assert!((1.6..1.7).contains(&neptune.density));
     }
 }

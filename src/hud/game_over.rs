@@ -1,7 +1,7 @@
 use apricot::{
     app::App,
     container,
-    ui::{layout, recv_msgs, Align, Button, Label, Modal, Rule, Widget, STYLE},
+    ui::{layout, recv_msgs, Align, Label, Modal, Rule, Widget, STYLE},
 };
 use nalgebra_glm::{vec2, vec4};
 

@@ -30,7 +30,7 @@ use crate::{
         camera::{camera_target, focus_point, framing_distance, BodyScale, CameraRig},
         exposure::Exposure,
         geology::GeologyTarget,
-        markers::{focus_body, Markers},
+        markers::Markers,
         orbit_lines::{redraw_orbit, replace_line_path, spawn_body_orbit_line, style_orbit_lines},
         picking::Picker,
         scene::{attach_body_model, SceneRenderer},

@@ -2,7 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use apricot::{
     container,
-    ui::{Align, Button, ButtonLook, Container, Flow, Justify, Label, Rule, STYLE},
+    ui::{Align, Button, ButtonLook, Container, Flow, Justify, Label, STYLE},
 };
 use hecs::Entity;
 use nalgebra_glm::{vec2, Vec2};

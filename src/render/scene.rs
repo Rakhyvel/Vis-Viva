@@ -23,7 +23,7 @@ use crate::{
         starbox::Starbox,
     },
     sim::{
-        bodies::{Body, Category, Spin, TileClass},
+        bodies::{Body, Category, Spin},
         geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
         world_position::WorldPosition,
     },

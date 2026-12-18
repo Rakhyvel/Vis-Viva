@@ -3,7 +3,7 @@ use apricot::{
     container,
     render::{assets::FontId, text::Font},
     ui::{
-        layout, recv_msgs, Align, Button, Container, Flow, Label, Modal, ProgressBar, Rule,
+        layout, recv_msgs, Align, Container, Flow, Label, Modal, ProgressBar, Rule,
         ScrollContainer, Widget, STYLE,
     },
 };

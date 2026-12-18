@@ -8,8 +8,7 @@ use crate::{
     render::{
         air::ROCK,
         camera::View,
-        exposure,
-        scene::{geome_color, ground_albedo, is_occluded},
+        scene::{ground_albedo, is_occluded},
     },
     sim::{
         atmosphere::Atmosphere,
