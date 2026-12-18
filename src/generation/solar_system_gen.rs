@@ -1,4 +1,4 @@
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use rand::{seq::SliceRandom, Rng, SeedableRng};
 use rand_distr::{Distribution, WeightedIndex};
@@ -163,10 +163,12 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
             let neighbor = planets.last().map(|inner| inner.planet.0.body_radius);
             sample_size(rng, orbital_radius_au, neighbor)
         };
-        let planet = generate_planet(rng, orbital_radius_au, size, None, None, 1.0);
+        let mut planet = generate_planet(rng, orbital_radius_au, size, None, None, 1.0);
         let planet_inclination =
             (6.0f64 / (0.5 + planet.body_radius)).to_radians() * rng.gen::<f64>().powf(2.0);
         let planet_eccentricity = sample_eccentricity(rng, planet.body_radius);
+        planet.rotation_period_hours =
+            spin_after_tides(rng, &planet, orbital_radius_au, planet_eccentricity);
         let planet_raan = rng.gen_range(0.0..2.0 * PI);
         let initial_state = State::from_kepler(
             orbital_radius_earth_radii,
@@ -350,6 +352,32 @@ fn sample_rotation_period_hours(rng: &mut impl Rng, body_radius: f64) -> f64 {
     let max = max_hours.ln();
 
     rng.gen_range(min..max).exp()
+}
+
+fn spin_after_tides(
+    rng: &mut impl Rng,
+    planet: &Body,
+    orbital_radius_au: f64,
+    eccentricity: f64,
+) -> f64 {
+    const AGE_YEARS: f64 = 4.6e9; // sure why not
+    const ROCKY_TIDE: f64 = 0.183 / 99.5;
+    const GIANT_TIDE: f64 = 1.1e-5;
+    const INERTIA: f64 = 0.33;
+    const ALWAYS_CAUGHT_ECC: f64 = 0.2;
+
+    let envelope = has_envelope(planet.body_radius, orbital_radius_au);
+    let tide = if envelope { GIANT_TIDE } else { ROCKY_TIDE };
+    let a = orbital_radius_au * EARTH_RADII_PER_AU;
+    // the tides of the star take spin away at a steady rate (Gladman et al. 1996)
+    let slowing = 3.0 * tide * SUN_MU.powi(2) * planet.body_radius.powi(3)
+        / (INERTIA * planet.mu * a.powi(6));
+    let orbit_rate = (SUN_MU / a.powi(3)).sqrt();
+
+    let caught = !envelope && rng.gen::<f64>() < eccentricity / ALWAYS_CAUGHT_ECC;
+    let locked_rate = if caught { 1.5 } else { 1.0 } * orbit_rate;
+    let spin_rate = (planet.spin_rate() - slowing * AGE_YEARS).max(locked_rate);
+    TAU * HOURS_PER_YEAR / spin_rate
 }
 
 fn sample_core_mass_fraction(rng: &mut impl Rng, orbital_radius_au: f64) -> f64 {
@@ -721,5 +749,51 @@ mod tests {
         assert!(ice_world.volatiles > 0.2);
         // an ocean planet twice the size of Earth weighs about six Earths (Leger et al. 2004)
         assert!((4.0..8.0).contains(&ice_world.mass()));
+    }
+
+    /// Gets how long a planet at `au` takes to go around the star once, in hours
+    fn orbit_hours(au: f64) -> f64 {
+        TAU * HOURS_PER_YEAR / (SUN_MU / (au * EARTH_RADII_PER_AU).powi(3)).sqrt()
+    }
+
+    /// Gets a planet of `size` at `au` that formed spinning once in `hours`
+    fn spinning_planet(au: f64, size: Size, hours: f64) -> Body {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        generate_planet(&mut rng, au, size, None, Some(hours), 1.0)
+    }
+
+    #[test]
+    fn a_planet_as_close_as_mercury_ends_up_locked_to_its_orbit() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        let mercury = spinning_planet(0.387, Size::Radius(0.383), 8.0);
+        let spin = spin_after_tides(&mut rng, &mercury, 0.387, 0.0);
+        assert!((spin / orbit_hours(0.387) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn mercury_on_its_eccentric_orbit_is_caught_at_three_spins_for_every_two_orbits() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        let mercury = spinning_planet(0.387, Size::Radius(0.383), 8.0);
+        let spin = spin_after_tides(&mut rng, &mercury, 0.387, 0.2056);
+        // Mercury spins once in 1408 hours and goes around once in 2112
+        assert!((spin / orbit_hours(0.387) - 2.0 / 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_sun_barely_slows_the_spin_of_earth() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        let earth = spinning_planet(1.0, Size::Radius(1.0), 24.0);
+        let spin = spin_after_tides(&mut rng, &earth, 1.0, 0.0167);
+        assert!((24.0..26.0).contains(&spin));
+    }
+
+    #[test]
+    fn a_hot_jupiter_is_locked_but_never_caught_at_three_spins_for_every_two_orbits() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        let hot = spinning_planet(0.05, Size::GiantMass(JUPITER.0), 10.0);
+        let spin = spin_after_tides(&mut rng, &hot, 0.05, 0.3);
+        assert!((spin / orbit_hours(0.05) - 1.0).abs() < 1e-9);
+        let cold = spinning_planet(1.0, Size::GiantMass(JUPITER.0), 10.0);
+        assert!(spin_after_tides(&mut rng, &cold, 1.0, 0.0) < 10.1);
     }
 }
