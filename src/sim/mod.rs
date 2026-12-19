@@ -30,6 +30,7 @@ pub mod geomes;
 pub mod hierarchy;
 pub mod industry;
 pub mod life_support;
+pub mod minerals;
 pub mod mission;
 pub mod optics;
 pub mod parts;

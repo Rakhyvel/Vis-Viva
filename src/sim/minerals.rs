@@ -1,0 +1,516 @@
+#![allow(dead_code)]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Element {
+    H,
+    O,
+    Na,
+    Mg,
+    Al,
+    Si,
+    Cl,
+    K,
+    Ca,
+    Ti,
+    Fe,
+    Ni,
+}
+
+impl Element {
+    pub const ALL: [Element; 12] = [
+        Element::H,
+        Element::O,
+        Element::Na,
+        Element::Mg,
+        Element::Al,
+        Element::Si,
+        Element::Cl,
+        Element::K,
+        Element::Ca,
+        Element::Ti,
+        Element::Fe,
+        Element::Ni,
+    ];
+
+    pub fn atomic_mass(self) -> f64 {
+        match self {
+            Element::H => 1.008,
+            Element::O => 15.999,
+            Element::Na => 22.990,
+            Element::Mg => 24.305,
+            Element::Al => 26.982,
+            Element::Si => 28.085,
+            Element::Cl => 35.45,
+            Element::K => 39.098,
+            Element::Ca => 40.078,
+            Element::Ti => 47.867,
+            Element::Fe => 55.845,
+            Element::Ni => 58.693,
+        }
+    }
+
+    /// Gives the place of the element in `Element::ALL`
+    fn index(self) -> usize {
+        Element::ALL
+            .iter()
+            .position(|&e| e == self)
+            .expect("Element::ALL holds every element")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElementalComposition([f64; Element::ALL.len()]);
+
+impl ElementalComposition {
+    pub fn from_formula(atoms: &[(Element, f64)]) -> Self {
+        // add up the masses for each element in one formula unit
+        let mut masses = [0.0; Element::ALL.len()];
+        for &(element, count) in atoms {
+            masses[element.index()] += count * element.atomic_mass();
+        }
+
+        // divide by the mass of the formula unit, so shares add up to 1
+        let total: f64 = masses.iter().sum();
+        Self(masses.map(|mass| mass / total))
+    }
+
+    pub fn share(&self, element: Element) -> f64 {
+        self.0[element.index()]
+    }
+}
+
+/// Wavelengths, in um, of the absorption bands in `SpectralSignature::band_depths`
+pub const BANDS_UM: [f64; 3] = [1.0, 2.0, 3.0];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpectralSignature {
+    /// how much light is reflected in RGB at, at 0.7, 0.55 and 0.45 um
+    pub reflectance: [f64; 3],
+    /// how deep the absorption band at each of `BANDS_UM` is
+    pub band_depths: [f64; 3],
+}
+
+/// how a mineral holds off and soaks up radio waves
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dielectric {
+    /// real relative permitivity, how much a wave slows down and reflects at a boundary
+    pub permittivity: f64,
+    /// how much of the wave the mineral soaks up in each cycle, apart from what its electrical conductivity adds
+    pub loss_tangent: f64,
+}
+
+pub struct Magnetic {
+    /// The volume magnetic susceptibility
+    pub susceptibility: f64,
+    /// The electrical conductivity in S/m
+    pub conductivity: f64,
+}
+
+pub struct MineralProperties {
+    /// Density of a solid grain without pores, g/cm^3
+    pub density: f64,
+    pub elements: ElementalComposition,
+    pub spectrum: SpectralSignature,
+    /// How the mineral holds off radio waves, or None if it reflects them all
+    pub dielectric: Option<Dielectric>,
+    pub magnetic: Magnetic,
+    /// how well heat flows through a solid grain, in W/m/K, at about 0 C
+    pub thermal_conductivity: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mineral {
+    /// Fo90, the olivine of the upper mantle of Earth, as in the San Carlos samples
+    Olivine,
+    /// En80, the low-calcium pyroxene of lunar highland norite
+    Orthopyroxene,
+    /// Wo30 En40 Fs30, the iron-rich high-calcium pyroxene of mare basalt
+    Augite,
+    /// An95, the calcium-rich feldspar of the lunar highlands
+    Plagioclase,
+    Orthoclase,
+    Quartz,
+    Ilmenite,
+    Hematite,
+    Magnetite,
+    /// A clay that forms where water weathers rock, as montmorillonite with no water between its layers
+    Smectite,
+    WaterIce,
+    /// Water with 3.5% salt by mass, like earth sea water
+    Brine,
+    /// Kamacite, the iron metal with 7% nickel found in iron meteorites
+    IronNickel,
+}
+
+impl Mineral {
+    pub const ALL: [Mineral; 13] = [
+        Mineral::Olivine,
+        Mineral::Orthopyroxene,
+        Mineral::Augite,
+        Mineral::Plagioclase,
+        Mineral::Orthoclase,
+        Mineral::Quartz,
+        Mineral::Ilmenite,
+        Mineral::Hematite,
+        Mineral::Magnetite,
+        Mineral::Smectite,
+        Mineral::WaterIce,
+        Mineral::Brine,
+        Mineral::IronNickel,
+    ];
+
+    /// Densities and formulas are from the Handbook of Minerology (Anthony et al)
+    /// Spectra are read off the USGS spectral library (Kokaly et al 2017) and RELAB
+    /// Permitivities are from Oloheft (1979) and Ulaby et al (1990)
+    /// Susceptibilities are from Hunt, Moskowitz and Banerjee (1995)
+    /// Thermal conductivities are from Horai (1971) and Clauser and Huenges (1995).
+    /// Electrical conductivities are at room temp and only to an order of magnitude
+    pub fn properties(self) -> MineralProperties {
+        use Element::*;
+        match self {
+            Mineral::Olivine => MineralProperties {
+                density: 3.33,
+                elements: ElementalComposition::from_formula(&[
+                    (Mg, 1.8),
+                    (Fe, 0.2),
+                    (Si, 1.0),
+                    (O, 4.0),
+                ]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.40, 0.42, 0.30],
+                    // a broad iron band near 1.05 um, and none at 2 um, unlike pyroxene
+                    band_depths: [0.50, 0.0, 0.0],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 7.2,
+                    loss_tangent: 0.005,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: 1.0e-3,
+                    conductivity: 1e-10,
+                },
+                thermal_conductivity: 5.1,
+            },
+            Mineral::Orthopyroxene => MineralProperties {
+                density: 3.35,
+                elements: ElementalComposition::from_formula(&[
+                    (Mg, 0.8),
+                    (Fe, 0.2),
+                    (Si, 1.0),
+                    (O, 3.0),
+                ]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.30, 0.28, 0.22],
+                    // iron bands at 0.9 and 1.9 um
+                    band_depths: [0.40, 0.30, 0.0],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 7.5,
+                    loss_tangent: 0.005,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: 1.5e-3,
+                    conductivity: 1e-10,
+                },
+                thermal_conductivity: 4.3,
+            },
+            Mineral::Augite => MineralProperties {
+                density: 3.40,
+                elements: ElementalComposition::from_formula(&[
+                    (Ca, 0.3),
+                    (Mg, 0.4),
+                    (Fe, 0.3),
+                    (Si, 1.0),
+                    (O, 3.0),
+                ]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.20, 0.18, 0.14],
+                    // more calcium moves the bands out to about 1.0 and 2.3 um
+                    band_depths: [0.30, 0.25, 0.0],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 8.0,
+                    loss_tangent: 0.01,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: 2.5e-3,
+                    conductivity: 1e-10,
+                },
+                thermal_conductivity: 4.0,
+            },
+            Mineral::Plagioclase => MineralProperties {
+                density: 2.75,
+                elements: ElementalComposition::from_formula(&[
+                    (Ca, 0.95),
+                    (Na, 0.05),
+                    (Al, 1.95),
+                    (Si, 2.05),
+                    (O, 8.0),
+                ]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.75, 0.74, 0.70],
+                    // a weak band near 1.25 um from traces of iron that the formula leaves out
+                    band_depths: [0.05, 0.0, 0.0],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 7.0,
+                    loss_tangent: 0.002,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: -1.4e-5,
+                    conductivity: 1e-12,
+                },
+                thermal_conductivity: 1.7,
+            },
+            Mineral::Orthoclase => MineralProperties {
+                density: 2.56,
+                elements: ElementalComposition::from_formula(&[
+                    (K, 1.0),
+                    (Al, 1.0),
+                    (Si, 3.0),
+                    (O, 8.0),
+                ]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.80, 0.78, 0.72],
+                    band_depths: [0.0, 0.0, 0.0],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 5.6,
+                    loss_tangent: 0.002,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: -1.3e-5,
+                    conductivity: 1e-12,
+                },
+                thermal_conductivity: 2.3,
+            },
+            Mineral::Quartz => MineralProperties {
+                density: 2.65,
+                elements: ElementalComposition::from_formula(&[(Si, 1.0), (O, 2.0)]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.85, 0.85, 0.83],
+                    band_depths: [0.0, 0.0, 0.0],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 4.5,
+                    loss_tangent: 0.0005,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: -1.5e-5,
+                    conductivity: 1e-12,
+                },
+                thermal_conductivity: 7.7,
+            },
+            Mineral::Ilmenite => MineralProperties {
+                density: 4.72,
+                elements: ElementalComposition::from_formula(&[(Fe, 1.0), (Ti, 1.0), (O, 3.0)]),
+                spectrum: SpectralSignature {
+                    // opaque, so it has no bands, and a little bluer than grey
+                    reflectance: [0.07, 0.07, 0.075],
+                    band_depths: [0.0, 0.0, 0.0],
+                },
+                // not sure about these as much
+                dielectric: Some(Dielectric {
+                    permittivity: 30.0,
+                    loss_tangent: 0.15,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: 4e-3,
+                    conductivity: 1.0,
+                },
+                thermal_conductivity: 2.4,
+            },
+            Mineral::Hematite => MineralProperties {
+                density: 5.26,
+                elements: ElementalComposition::from_formula(&[(Fe, 2.0), (O, 3.0)]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.30, 0.10, 0.06],
+                    // a band at 0.86 um from ferric iron, which counts as the 1 um band
+                    band_depths: [0.30, 0.0, 0.0],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 25.0,
+                    loss_tangent: 0.1,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: 6e-3,
+                    conductivity: 1e-2,
+                },
+                thermal_conductivity: 11.3,
+            },
+            Mineral::Magnetite => MineralProperties {
+                density: 5.18,
+                elements: ElementalComposition::from_formula(&[(Fe, 3.0), (O, 4.0)]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.05, 0.05, 0.05],
+                    band_depths: [0.0, 0.0, 0.0],
+                },
+                // it conducts almost like a metal
+                dielectric: None,
+                magnetic: Magnetic {
+                    susceptibility: 3.0,
+                    conductivity: 2e4,
+                },
+                thermal_conductivity: 5.1,
+            },
+            Mineral::Smectite => MineralProperties {
+                density: 2.35,
+                elements: ElementalComposition::from_formula(&[
+                    (Na, 0.33),
+                    (Al, 1.67),
+                    (Mg, 0.33),
+                    (Si, 4.0),
+                    (O, 12.0),
+                    (H, 2.0),
+                ]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.60, 0.58, 0.50],
+                    // water bound in the clay absorbs at 1.9 and 3 um
+                    band_depths: [0.02, 0.15, 0.60],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 6.0,
+                    loss_tangent: 0.05,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: 3e-4,
+                    conductivity: 1e-4,
+                },
+                thermal_conductivity: 1.9,
+            },
+            Mineral::WaterIce => MineralProperties {
+                // at 0 C, and about 0.93 near 100 K
+                density: 0.917,
+                elements: ElementalComposition::from_formula(&[(H, 2.0), (O, 1.0)]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.95, 0.95, 0.96],
+                    band_depths: [0.05, 0.60, 0.95],
+                },
+                dielectric: Some(Dielectric {
+                    permittivity: 3.15,
+                    loss_tangent: 1e-4,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: -9e-6,
+                    conductivity: 1e-6,
+                },
+                // at 0 C, and it rises in the cold, as about 567 / T, to 5.7 near 100 K
+                thermal_conductivity: 2.2,
+            },
+            Mineral::Brine => MineralProperties {
+                density: 1.025,
+                // 0.0112 NaCl for each H2O gives 3.5% salt by mass
+                elements: ElementalComposition::from_formula(&[
+                    (H, 2.0),
+                    (O, 1.0),
+                    (Na, 0.0112),
+                    (Cl, 0.0112),
+                ]),
+                spectrum: SpectralSignature {
+                    // deep water absorbs almost all the light that gets into it
+                    reflectance: [0.04, 0.05, 0.06],
+                    band_depths: [0.10, 0.80, 1.0],
+                },
+                // the loss of brine comes from its conductivity, not the loss tangent
+                dielectric: Some(Dielectric {
+                    permittivity: 80.0,
+                    loss_tangent: 0.001,
+                }),
+                magnetic: Magnetic {
+                    susceptibility: -9e-6,
+                    conductivity: 3.0,
+                },
+                thermal_conductivity: 0.56,
+            },
+            Mineral::IronNickel => MineralProperties {
+                density: 7.9,
+                elements: ElementalComposition::from_formula(&[(Fe, 0.93), (Ni, 0.07)]),
+                spectrum: SpectralSignature {
+                    reflectance: [0.30, 0.27, 0.24],
+                    band_depths: [0.0, 0.0, 0.0],
+                },
+                dielectric: None,
+                // ferromagnetic only when colder than its Curie point at about 750 C, so not in a hot core
+                magnetic: Magnetic {
+                    susceptibility: 1000.0,
+                    conductivity: 1e7,
+                },
+                thermal_conductivity: 30.0,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shares_of_the_elements_of_every_mineral_add_up_to_one() {
+        for mineral in Mineral::ALL {
+            let elements = mineral.properties().elements;
+            let total: f64 = Element::ALL.iter().map(|&e| elements.share(e)).sum();
+            assert!((total - 1.0).abs() < 1e-12, "{mineral:?}");
+        }
+    }
+
+    #[test]
+    fn hydrogen_is_a_ninth_of_the_mass_of_water() {
+        let ice = Mineral::WaterIce.properties().elements;
+        assert!((ice.share(Element::H) - 0.1119).abs() < 1e-4);
+    }
+
+    #[test]
+    fn ilmenite_is_almost_a_third_titanium_by_mass() {
+        let ilmenite = Mineral::Ilmenite.properties().elements;
+        assert!((ilmenite.share(Element::Ti) - 0.3155).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_brine_is_as_salty_as_the_seas_of_earth() {
+        let brine = Mineral::Brine.properties().elements;
+        let salt = brine.share(Element::Na) + brine.share(Element::Cl);
+        assert!((salt - 0.035).abs() < 1e-3);
+    }
+
+    #[test]
+    fn only_minerals_that_hold_hydrogen_have_a_band_at_3_um() {
+        for mineral in Mineral::ALL {
+            let properties = mineral.properties();
+            let wet = properties.elements.share(Element::H) > 0.0;
+            assert_eq!(wet, properties.spectrum.band_depths[2] > 0.1, "{mineral:?}");
+        }
+    }
+
+    #[test]
+    fn a_deep_band_at_1_um_needs_iron() {
+        for mineral in Mineral::ALL {
+            let properties = mineral.properties();
+            if properties.spectrum.band_depths[0] > 0.1 {
+                assert!(properties.elements.share(Element::Fe) > 0.0, "{mineral:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn ice_slows_radio_waves_as_much_as_real_ice() {
+        let ice = Mineral::WaterIce.properties().dielectric.unwrap();
+        // 3.15 from Matsuoka et al. (1997), from 0 C to well below
+        assert!((3.1..3.2).contains(&ice.permittivity));
+    }
+
+    #[test]
+    fn brine_conducts_at_least_a_million_times_better_than_any_silicate() {
+        let brine = Mineral::Brine.properties().magnetic.conductivity;
+        for mineral in [
+            Mineral::Olivine,
+            Mineral::Orthopyroxene,
+            Mineral::Augite,
+            Mineral::Plagioclase,
+            Mineral::Orthoclase,
+            Mineral::Quartz,
+        ] {
+            assert!(brine > 1e6 * mineral.properties().magnetic.conductivity);
+        }
+    }
+}
