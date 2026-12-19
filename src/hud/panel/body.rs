@@ -35,6 +35,13 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         .world
         .get::<&KnownProperties>(selected)
         .expect("every body has KnownProperties");
+
+    let core = if known.knows(BodyProperty::CoreMass) {
+        format!("{:.0}%", 100.0 * body.core_share())
+    } else {
+        "-".into()
+    };
+
     let field = if known.knows(BodyProperty::MagneticField) {
         body.magnetic_field.map_or("none".into(), field_row)
     } else {
@@ -88,8 +95,7 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         ("Air", air),
         ("Pressure", pressure),
         ("Temperature", temperature),
-        // TODO: Replace the following with sensor estimates
-        ("Core mass", String::from("-")),
+        ("Core mass", core),
         ("Magnetic field", field),
     ] {
         physical.push(stat_row(k, v, STYLE.text, WIDTH, ctx.app));

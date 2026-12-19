@@ -132,6 +132,10 @@ impl Body {
     pub fn spin_rate(&self) -> f64 {
         TAU * HOURS_PER_YEAR / self.rotation_period_hours
     }
+
+    pub fn core_share(&self) -> f64 {
+        self.core_mass_fraction * (1.0 - self.volatiles)
+    }
 }
 
 pub fn greenhouse_factor(atmos_pressure: f64) -> f64 {

@@ -15,6 +15,7 @@ use crate::{
         bodies::{Body, Category, Dipole},
         hierarchy::ParentBody,
         minerals::GeomeRecipe,
+        sensor::{PATCH_RADIUS_M, READ_HEIGHT_M},
     },
 };
 
@@ -146,17 +147,12 @@ fn cot(z: Complex64) -> Complex64 {
 
 /// How strongly the crust is, in nT
 pub fn crust_nanotesla(crust: &GeomeRecipe, magnetics: &Magnetics) -> f64 {
-    // the stripes over the southern highlands of Mars are about 200 km wide (Connerney et al. 1999)
-    const PATCH_RADIUS_M: f64 = 1e5;
-    // about as low as an orbit goes
-    const HEIGHT_M: f64 = 1e5;
-
     let magnetic = crust.bulk().magnetic;
     let inside = magnetic.remanence * magnetics.ancient_tesla
         + magnetic.susceptibility * magnetics.now_tesla;
     // how much of the sky above the middle of the patch its top covers, less its bottom
     let slant = |depth: f64| depth / depth.hypot(PATCH_RADIUS_M);
-    let seen = slant(HEIGHT_M + crust.thickness_m) - slant(HEIGHT_M);
+    let seen = slant(READ_HEIGHT_M + crust.thickness_m) - slant(READ_HEIGHT_M);
     1e9 * inside.abs() / 2.0 * seen
 }
 

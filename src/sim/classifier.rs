@@ -1039,4 +1039,28 @@ mod tests {
         let felsic = share(&stacks, |stack| stack.crust == CrustGeome::Felsic);
         assert!(felsic > 0.99);
     }
+
+    #[test]
+    fn under_ice_the_gravimeter_finds_an_ocean() {
+        let gravimeter = Instrument::Gravimeter;
+        let europa = GeomeStack {
+            surface: None,
+            crust: CrustGeome::Ice,
+            mantle: MantleGeome::Ocean,
+        };
+        let pull: Vec<f64> = gravimeter
+            .signature(&europa)
+            .iter()
+            .map(|band| band.mean)
+            .collect();
+        let mut observations = Observations::new(1);
+        observations.add(gravimeter, 0, &pull, 10.0 * PASS, 1.0);
+        // basalt over rock pulls about as much, so it takes another instrument to say the crust is ice
+        let stacks = posterior(&observations, 0, &clear());
+        let ice = share(&stacks, |stack| stack.crust == CrustGeome::Ice);
+        let ocean = share(&stacks, |stack| {
+            stack.crust == CrustGeome::Ice && stack.mantle == MantleGeome::Ocean
+        });
+        assert!(ocean / ice > 0.99);
+    }
 }

@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    f64::consts::PI,
     hash::{DefaultHasher, Hash, Hasher},
     sync::LazyLock,
 };
@@ -26,6 +27,11 @@ use crate::{
     },
 };
 
+/// How far out from its middle a patch of crust that is all alike reaches (Connerney et al. 1999)
+pub const PATCH_RADIUS_M: f64 = 1e5;
+/// how high above the ground the global instruments read the crust
+pub const READ_HEIGHT_M: f64 = 1e5;
+
 /// The type of instrument in a sensor
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,16 +42,18 @@ pub enum Instrument {
     GammaRaySpectrometer,
     Radar,
     Magnetometer,
+    Gravimeter,
 }
 
 impl Instrument {
-    pub const ALL: [Instrument; 6] = [
+    pub const ALL: [Instrument; 7] = [
         Instrument::IrSpectrometer,
         Instrument::NeutronSpectrometer,
         Instrument::IrRadiometer,
         Instrument::GammaRaySpectrometer,
         Instrument::Radar,
         Instrument::Magnetometer,
+        Instrument::Gravimeter,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -56,6 +64,7 @@ impl Instrument {
             Instrument::GammaRaySpectrometer => "Gamma-ray spectrometer",
             Instrument::Radar => "Radar",
             Instrument::Magnetometer => "Magnetometer",
+            Instrument::Gravimeter => "Gravimeter",
         }
     }
 
@@ -68,6 +77,7 @@ impl Instrument {
             Instrument::GammaRaySpectrometer => 0.1,
             Instrument::Radar => 1.0,
             Instrument::Magnetometer => f64::INFINITY,
+            Instrument::Gravimeter => f64::INFINITY,
         }
     }
 
@@ -79,6 +89,7 @@ impl Instrument {
             | Instrument::IrRadiometer
             | Instrument::Radar
             | Instrument::Magnetometer
+            | Instrument::Gravimeter
             | Instrument::GammaRaySpectrometer => false,
         }
     }
@@ -94,13 +105,15 @@ impl Instrument {
             Instrument::IrRadiometer => radiometer_signature(layer),
             Instrument::GammaRaySpectrometer => gamma_signature(layer),
             Instrument::Radar => radar_signature(layer),
-            Instrument::Magnetometer => unreachable!("magnetometer reads the whole body"),
+            Instrument::Magnetometer => unreachable!("reads the whole body"),
+            Instrument::Gravimeter => unreachable!("reads the whole body"),
         }
     }
 
     pub fn reveals(&self) -> &'static [BodyProperty] {
         match self {
             Instrument::Magnetometer => &[BodyProperty::MagneticField],
+            Instrument::Gravimeter => &[BodyProperty::CoreMass],
 
             Instrument::IrSpectrometer
             | Instrument::NeutronSpectrometer
@@ -158,7 +171,7 @@ impl Instrument {
             }
 
             // unbothered, in my lane
-            Instrument::Radar => vec![AirEffect {
+            Instrument::Radar | Instrument::Gravimeter => vec![AirEffect {
                 offset: 0.0,
                 gain: 1.0,
             }],
@@ -191,6 +204,10 @@ impl Instrument {
     }
 
     fn work_out_signature(&self, stack: &GeomeStack) -> Vec<Band> {
+        if *self == Instrument::Gravimeter {
+            return gravimeter_signature(stack);
+        }
+
         let mut bands: Vec<Band> = vec![];
         for (layer, weight) in stack.depth_weights(self.depth_m()) {
             if weight == 0.0 {
@@ -222,6 +239,7 @@ impl Instrument {
             Instrument::GammaRaySpectrometer => 1.0,
             Instrument::Radar => 0.01,
             Instrument::Magnetometer => 5.0, // noisy!
+            Instrument::Gravimeter => 2.0,   // noisy!
         }
     }
 }
@@ -293,6 +311,7 @@ impl TileObservation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyProperty {
     MagneticField,
+    CoreMass,
 }
 
 #[derive(Debug, Default)]
@@ -568,7 +587,8 @@ fn tile_shade(
         // iron, from none to 20 wt%
         Instrument::GammaRaySpectrometer => scaled(2, 0.0, 20.0),
         Instrument::Radar => scaled(0, 0.0, 0.3),
-        Instrument::Magnetometer => scaled(0, 0.0, 200.0), // TODO: Doesn't make sense to have a scope?!
+        Instrument::Magnetometer => scaled(2, 0.0, 100.0),
+        Instrument::Gravimeter => scaled(0, -300.0, 0.0),
     }
 }
 
@@ -815,6 +835,26 @@ fn magnetometer_signature(stack: &GeomeStack, magnetics: &Magnetics) -> Vec<Band
             PATCH_SPREAD,
         ),
     ]
+}
+
+/// Get how much more the ground pulls than it would if the mantle came all the way up, in mGal
+fn gravimeter_signature(stack: &GeomeStack) -> Vec<Band> {
+    const G: f64 = 6.674e-11; // the actual SI G, not the one for our scaled units
+    const MGAL_PER_M_S2: f64 = 1e5;
+    const KG_M3_PER_G_CM3: f64 = 1e3;
+    const SPREAD: f64 = 0.2;
+    const FLOOR: f64 = 1.0;
+
+    let crust = stack.crust.recipe();
+    let lighter = KG_M3_PER_G_CM3 * (stack.mantle.recipe().bulk().density - crust.bulk().density);
+    let t = crust.thickness_m;
+    let reach = |depth: f64| depth.hypot(PATCH_RADIUS_M);
+    let less = 2.0 * PI * G * lighter * (t - reach(READ_HEIGHT_M + t) + reach(READ_HEIGHT_M)); // (Blakely 1995)
+    let mean = -MGAL_PER_M_S2 * less;
+    vec![Band {
+        mean,
+        sigma: SPREAD * mean.abs() + FLOOR,
+    }]
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1535,5 +1575,40 @@ mod tests {
         assert!(continent > 2.0 * sea_floor);
         assert!(sea_floor > 10.0);
         assert!(mare < 1.0);
+    }
+
+    const GRAVIMETER: Instrument = Instrument::Gravimeter;
+
+    /// Gives what the gravimeter reads over bare `crust` on `mantle`, in mGal
+    fn pull(crust: CrustGeome, mantle: MantleGeome) -> f64 {
+        GRAVIMETER.signature(&stack(None, crust, mantle))[0].mean
+    }
+
+    #[test]
+    fn thick_light_highlands_pull_hundreds_of_mgal_less_than_mare() {
+        // the highlands of the Moon pull a few hundred mGal less than the maria (Wieczorek et al. 2013)
+        let highlands = pull(CrustGeome::Anorthositic, MantleGeome::Rock);
+        let mare = pull(CrustGeome::Mafic, MantleGeome::Rock);
+        assert!(highlands < -150.0);
+        assert!(mare > -20.0);
+    }
+
+    #[test]
+    fn ice_over_an_ocean_pulls_far_more_than_ice_over_rock() {
+        let ocean = pull(CrustGeome::Ice, MantleGeome::Ocean);
+        let rock = pull(CrustGeome::Ice, MantleGeome::Rock);
+        assert!(ocean > -100.0);
+        assert!(rock < -300.0);
+    }
+
+    #[test]
+    fn a_gravimeter_finds_out_the_core_of_the_body_it_orbits() {
+        let (mut world, _, body) = orbiting(0.0);
+        for (_, sensor) in world.query_mut::<&mut Sensor>() {
+            sensor.instrument = GRAVIMETER;
+        }
+        ten_cadences(&world);
+        let known = world.get::<&KnownProperties>(body).unwrap();
+        assert!(known.knows(BodyProperty::CoreMass));
     }
 }

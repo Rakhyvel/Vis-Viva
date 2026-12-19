@@ -5,9 +5,17 @@ desc = 'A tiny disposable probe. Carries sensors and not much else. Use it to sc
 dry_mass_kg = 159.0
 energy_kwh = 1800.0
 inputs = { metal = 2 }
-ports = 11
+ports = 12
 ports_required = 1
 isp = 45000.0
+
+# Tracks how the pull of the ground speeds the probe up and slows it down, like GRAIL did around the Moon
+[[parts.modules]]
+kind = "sensor"
+instrument = "gravimeter"
+power_watts = 5.0
+fov_deg = 90.0
+cadence_s = 60.0
 
 [[parts.modules]]
 kind = "store"
