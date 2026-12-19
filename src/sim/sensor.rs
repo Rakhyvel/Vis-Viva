@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
+    sync::LazyLock,
 };
 
 use hecs::{Entity, World};
@@ -16,6 +17,7 @@ use crate::{
         docking::{dock_root, Docking},
         geomes::{GeomeStack, TrueGeomes},
         hierarchy::ParentBody,
+        minerals::GeomeRecipe,
         optics::Infrared,
         photometry::{normal_albedo, radiance_factor, Geometry},
         resources::power_factor,
@@ -31,17 +33,80 @@ pub enum Instrument {
 }
 
 impl Instrument {
+    pub const ALL: [Instrument; 1] = [Instrument::IrSpectrometer];
+
     pub fn name(&self) -> &'static str {
         match self {
             Instrument::IrSpectrometer => "IR spectrometer",
         }
     }
 
-    /// Get the bands that this instrument reads from a tile
-    pub fn signature(&self, stack: &GeomeStack) -> Vec<Band> {
+    /// Get how deep the instrument sees
+    pub fn depth_m(&self) -> f64 {
         match self {
-            Instrument::IrSpectrometer => ir_signature(stack),
+            Instrument::IrSpectrometer => 1e-5,
         }
+    }
+
+    pub fn needs_sunlight(&self) -> bool {
+        match self {
+            Instrument::IrSpectrometer => true,
+        }
+    }
+
+    pub fn layer_signature(&self, layer: &GeomeRecipe) -> Vec<Band> {
+        match self {
+            Instrument::IrSpectrometer => ir_signature(layer),
+        }
+    }
+
+    pub fn through_air(&self, air: &Infrared, airmass: f64) -> Vec<AirEffect> {
+        match self {
+            Instrument::IrSpectrometer => {
+                // the reading over ground with no bands, and over ground whose bands soak up all the light
+                let none = air.through(&[0.0; 3], airmass);
+                let all = air.through(&[1.0; 3], airmass);
+                none.iter()
+                    .zip(all)
+                    .map(|(&offset, top)| AirEffect {
+                        offset,
+                        gain: top - offset,
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    pub fn signature(&self, stack: &GeomeStack) -> Vec<Band> {
+        SIGNATURES
+            .iter()
+            .find(|(instrument, s, _)| instrument == self && s == stack)
+            .expect("SIGNATURES holds every instrument and stack")
+            .2
+            .clone()
+    }
+
+    fn work_out_signature(&self, stack: &GeomeStack) -> Vec<Band> {
+        let mut bands: Vec<Band> = vec![];
+        for (layer, weight) in stack.depth_weights(self.depth_m()) {
+            if weight == 0.0 {
+                continue; // too deep to send any signal back
+            }
+
+            let layer_bands = self.layer_signature(&layer);
+            bands.resize(
+                layer_bands.len(),
+                Band {
+                    mean: 0.0,
+                    sigma: 0.0,
+                },
+            );
+            for (band, layer_band) in bands.iter_mut().zip(layer_bands) {
+                band.mean += weight * layer_band.mean;
+                band.sigma += weight * layer_band.sigma;
+            }
+        }
+        bands
     }
 
     /// Get the stddev of the noise in each band of a full sample
@@ -50,6 +115,27 @@ impl Instrument {
             Instrument::IrSpectrometer => 0.01,
         }
     }
+}
+
+/// All the bands that each instrument reads from each stack
+static SIGNATURES: LazyLock<Vec<(Instrument, GeomeStack, Vec<Band>)>> = LazyLock::new(|| {
+    Instrument::ALL
+        .iter()
+        .flat_map(|&instrument| {
+            GeomeStack::all()
+                .into_iter()
+                .map(move |stack| (instrument, stack, instrument.work_out_signature(&stack)))
+        })
+        .collect()
+});
+
+/// what the air does to one band of a reading
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AirEffect {
+    /// what the air adds to the reading
+    pub offset: f64,
+    /// how much of the reading of the ground comes through the air
+    pub gain: f64,
 }
 
 /// Holds the expected value of one band for a geome, and how much tiles differ from it
@@ -349,31 +435,31 @@ fn observe(
     let geomes = world
         .get::<&TrueGeomes>(body)
         .expect("every body has TrueGeomes");
+
     let air = air_of(world, body);
+    let sunlit = instrument.needs_sunlight();
     // Map each observed tile to the light it sends from its share of the pixels hitting the body
     let mut footprint: HashMap<u32, (f64, f64)> = HashMap::new();
     for (tile, geometry) in &seen {
         let w = geomes.0[*tile as usize].single_scattering_albedo();
-        let light = radiance_factor(w, *geometry) / seen.len() as f64;
-        let (sum, paths) = footprint.entry(*tile).or_insert((0.0, 0.0));
-        *sum += light;
-        *paths += light * airmass(*geometry);
+        let share = pixel_weight(sunlit, w, *geometry) / seen.len() as f64;
+        let (weight, paths) = footprint.entry(*tile).or_insert((0.0, 0.0));
+        *weight += share;
+        *paths += share * airmass(sunlit, *geometry);
     }
 
     let mut observations = world
         .get::<&mut Observations>(body)
         .expect("every body has Observations");
-    for (tile, (light, paths)) in footprint {
+    for (tile, (weight, paths)) in footprint {
         let stack = &geomes.0[tile as usize];
-        // A full sample would see the whole footprint from straight above, with the sun right behind the sensor
-        let weight = light / normal_albedo(stack.single_scattering_albedo());
         if weight == 0.0 {
             // a tile in the dark sends no light to read
             continue;
         }
         let path = AirPath {
             air,
-            airmass: paths / light,
+            airmass: paths / weight,
         };
         let z = reading(instrument, body, tile, stack, weight, path, rng);
         observations.add(instrument, tile, &z, weight, path.airmass);
@@ -409,14 +495,22 @@ fn first_hit(origin: DVec3, dir: DVec3, radius: f64) -> Option<DVec3> {
     (t >= 0.0).then(|| origin + t * dir)
 }
 
+fn pixel_weight(needs_sunlight: bool, w: f64, geometry: Geometry) -> f64 {
+    if needs_sunlight {
+        radiance_factor(w, geometry) / normal_albedo(w)
+    } else {
+        1.0
+    }
+}
+
 /// Gives the bands that an IR spectrometer reads from a tile
-fn ir_signature(stack: &GeomeStack) -> Vec<Band> {
+fn ir_signature(layer: &GeomeRecipe) -> Vec<Band> {
     // How much tiles differ from their geome, as a part of the band depth
-    const SPREAD: f64 = 0.1;
+    const SPREAD: f64 = 0.03;
     // The smallest standard deviation between tiles
     const FLOOR: f64 = 0.003;
 
-    stack
+    layer
         .spectrum()
         .band_depths
         .map(|mean| Band {
@@ -432,9 +526,15 @@ pub struct AirPath {
     pub airmass: f64,
 }
 
-pub fn airmass(geometry: Geometry) -> f64 {
-    const STEEPEST: f64 = 0.1;
-    1.0 / geometry.cos_incidence.max(STEEPEST) + 1.0 / geometry.cos_emission.max(STEEPEST)
+/// how much air a reading comes through
+pub fn airmass(needs_sunlight: bool, geometry: Geometry) -> f64 {
+    const STEEPEST: f64 = 0.1; // a path past this slant would run along the ground
+    let up = 1.0 / geometry.cos_emission.max(STEEPEST);
+    if needs_sunlight {
+        1.0 / geometry.cos_incidence.max(STEEPEST) + up
+    } else {
+        up
+    }
 }
 
 fn air_of(world: &World, body: Entity) -> Infrared {
@@ -474,13 +574,14 @@ pub fn reading(
             band.mean + band.sigma * v
         })
         .collect();
-    // add noise for atmosphere in between ground and sensor
-    path.air
-        .through(&ground, path.airmass)
-        .into_iter()
-        .map(|depth| {
+    // read the ground through the air, with noise of the sensor
+    instrument
+        .through_air(&path.air, path.airmass)
+        .iter()
+        .zip(ground)
+        .map(|(effect, ground)| {
             let e: f64 = rng.sample(StandardNormal);
-            depth + noise * e
+            effect.offset + effect.gain * ground + noise * e
         })
         .collect()
 }
@@ -859,13 +960,13 @@ mod tests {
 
     #[test]
     fn light_from_straight_above_goes_through_the_air_twice_but_a_grazing_path_stops_growing() {
-        assert_eq!(airmass(Geometry::OVERHEAD), 2.0);
+        assert_eq!(airmass(true, Geometry::OVERHEAD), 2.0);
         let grazing = Geometry {
             cos_incidence: 0.01,
             cos_emission: 1.0,
             cos_phase: 0.0,
         };
-        assert_eq!(airmass(grazing), 11.0);
+        assert_eq!(airmass(true, grazing), 11.0);
     }
 
     #[test]
@@ -876,5 +977,27 @@ mod tests {
         assert_eq!(observations.revision(0), 0);
         assert_eq!(observations.revision(1), 2);
         assert_eq!(observations.of(IR).unwrap()[1].weight, 1.0);
+    }
+
+    #[test]
+    fn a_signal_from_the_ground_itself_crosses_the_air_once_and_needs_no_sun() {
+        let night = Geometry {
+            cos_incidence: -0.5,
+            cos_emission: 0.5,
+            cos_phase: 0.0,
+        };
+        assert_eq!(airmass(false, night), 2.0);
+        assert_eq!(pixel_weight(false, 0.3, night), 1.0);
+        assert_eq!(pixel_weight(true, 0.3, night), 0.0);
+    }
+
+    #[test]
+    fn clear_air_lets_the_ground_through_as_it_is() {
+        let effects = IR.through_air(&Infrared::CLEAR, 2.0);
+        assert!(effects.iter().all(|e| *e
+            == AirEffect {
+                offset: 0.0,
+                gain: 1.0
+            }));
     }
 }

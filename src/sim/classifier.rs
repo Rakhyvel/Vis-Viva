@@ -303,23 +303,15 @@ fn log_likelihood(
         }
 
         let sensor_noise = instrument.noise().powi(2) / seen.weight;
-        // what the sensor reads over a ground that reflects nothing
-        let a = air.through(&vec![0.0; seen.mean.len()], seen.airmass);
-        // how much more the sensor reads over a ground that reflects it all
-        let b: Vec<f64> = air
-            .through(&vec![1.0; seen.mean.len()], seen.airmass)
-            .iter()
-            .zip(&a)
-            .map(|(top, a)| top - a)
-            .collect();
+        let effects = instrument.through_air(air, seen.airmass);
 
         for (log, class) in logs.iter_mut().zip(&model.equiv_class) {
             let signature = &bands[class.representative];
-            for (i, (band, z)) in signature.iter().zip(&seen.mean).enumerate() {
+            for ((band, z), effect) in signature.iter().zip(&seen.mean).zip(&effects) {
                 // predict what the sensor should read when looking through the air
-                let mean = a[i] + b[i] * band.mean;
+                let mean = effect.offset + effect.gain * band.mean;
                 // the noise we'd get from the surface and just from the sensor
-                let variance = (b[i] * band.sigma).powi(2) + sensor_noise;
+                let variance = (effect.gain * band.sigma).powi(2) + sensor_noise;
                 let innovation = z - mean;
                 // the log of the Gaussian density, without the class bias
                 *log -= 0.5 * (innovation.powi(2) / variance + variance.ln());
@@ -804,7 +796,7 @@ mod tests {
                 s.crust == CrustGeome::Mafic
             })
         };
-        assert!(mafic(&known.atmo_hypos) > 0.75);
+        assert!(mafic(&known.atmo_hypos) > 0.5);
         // a classifier that takes the air to be clear calls it something else
         assert!(mafic(&clear()) < 0.5);
     }

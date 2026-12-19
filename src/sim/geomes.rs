@@ -164,7 +164,6 @@ impl CrustGeome {
     }
 }
 
-#[allow(dead_code)]
 impl MantleGeome {
     pub fn recipe(self) -> GeomeRecipe {
         let deep = |minerals, grain_size_um| GeomeRecipe {
@@ -217,6 +216,32 @@ impl GeomeStack {
             }
         }
         stacks
+    }
+
+    pub fn layers(&self) -> Vec<GeomeRecipe> {
+        let mut layers: Vec<GeomeRecipe> = self
+            .surface
+            .map(|surface| surface.recipe(self.crust))
+            .into_iter()
+            .collect();
+        layers.push(self.crust.recipe());
+        layers.push(self.mantle.recipe());
+        layers
+    }
+
+    /// Get how much each layer contributes to a measurement made at a given depth sensitivity
+    pub fn depth_weights(&self, depth_m: f64) -> Vec<(GeomeRecipe, f64)> {
+        let mut top = 0.0;
+        self.layers()
+            .into_iter()
+            .map(|layer| {
+                let bottom = top + layer.thickness_m;
+                // measurements get exponentially less sensitive as depth increases
+                let weight = (-top / depth_m).exp() - (-bottom / depth_m).exp();
+                top = bottom;
+                (layer, weight)
+            })
+            .collect()
     }
 
     pub fn top(&self) -> GeomeRecipe {
@@ -704,5 +729,27 @@ mod tests {
                 "{stack:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_shallow_signal_comes_from_the_top_layer_and_a_deep_one_from_every_layer() {
+        let stack = GeomeStack {
+            surface: Some(SurfaceGeome::Regolith),
+            crust: CrustGeome::Mafic,
+            mantle: MantleGeome::Rock,
+        };
+        let shares = |depth_m| -> Vec<f64> {
+            stack
+                .depth_weights(depth_m)
+                .iter()
+                .map(|(_, w)| *w)
+                .collect()
+        };
+        assert_eq!(shares(1e-5), [1.0, 0.0, 0.0]);
+        let deep = shares(100.0);
+        assert!(deep.iter().all(|&w| w > 0.0));
+        assert!((deep.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        // 5 m of regolith over 100 m depth sends 1 - exp(-0.05) of the signal
+        assert!((deep[0] - (1.0 - (-0.05f64).exp())).abs() < 1e-12);
     }
 }

@@ -186,7 +186,7 @@ fn column(air: &Atmosphere, gravity: f64) -> f64 {
     column_mass / (air.molar_mass() / 1000.0 / AVOGADRO)
 }
 
-/// What air does to IR readings, in its bands of 1, 1.5, and 3 micrometers
+/// What air does to IR readings, in its bands of `BANDS_UM`
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Infrared {
     /// how much gas soaks up straight down through all the air, as an optical depth
@@ -245,8 +245,8 @@ impl Infrared {
 
 fn ir_absorption(gas: Gas) -> [f64; 3] {
     match gas {
-        Gas::CarbonDioxide => [0.0, 1.2e-29, 2.1e-28], // from OMEGA and CRISM
-        Gas::Water => [7.2e-29, 3.0e-28, 1.3e-27],
+        Gas::CarbonDioxide => [0.0, 9.0e-29, 2.1e-28], // from OMEGA and CRISM
+        Gas::Water => [7.2e-29, 7.0e-28, 1.3e-27],
         Gas::Methane => [2.9e-30, 6.7e-30, 9.6e-30], // from Cassini VIMS
 
         Gas::Hydrogen | Gas::Helium | Gas::Nitrogen => [0.0; 3], // no bands at these wavelengths
@@ -257,8 +257,8 @@ fn ir_absorption(gas: Gas) -> [f64; 3] {
 fn ir_haze(haze: Haze) -> [f64; 3] {
     match haze {
         Haze::None => [0.0; 3],
-        Haze::Dust => [1.0, 0.9, 0.6], // (Wolff et al. 2009)
-        Haze::Tholin | Haze::Hydrocarbon => [0.36, 0.20, 0.074], // (Tomasko et al. 2008)
+        Haze::Dust => [1.0, 0.8, 0.6], // (Wolff et al. 2009)
+        Haze::Tholin | Haze::Hydrocarbon => [0.36, 0.13, 0.074], // (Tomasko et al. 2008)
     }
 }
 
@@ -364,7 +364,7 @@ mod tests {
     }
 
     #[test]
-    fn titan_smog_leaves_only_a_faint_trace_of_the_ground_in_its_window_at_1_5_micrometers() {
+    fn titan_smog_leaves_only_a_faint_trace_of_the_ground_in_its_window_at_2_micrometers() {
         let air = Infrared::of(&rocky(83.0, 94.0, 1.47), 1.35);
         let ice = air.through(&[0.0, 0.5, 0.9], 2.0)[1];
         let rock = air.through(&[0.15, 0.0, 0.02], 2.0)[1];

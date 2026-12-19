@@ -621,7 +621,7 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
             let idle = match seen {
                 None => Some("no orbit"),
                 Some((_, 0)) => Some("no surface"),
-                Some(_) if !lit => Some("no sunlight"),
+                Some(_) if sensor.instrument.needs_sunlight() && !lit => Some("no sunlight"),
                 Some(_) => None,
             };
             switch.show(

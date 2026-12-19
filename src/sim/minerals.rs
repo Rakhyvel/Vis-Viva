@@ -15,7 +15,7 @@ const LIBRARY_GRAIN_UM: f64 = 100.0;
 /// How much light the rims of a fully weathered grain soak up
 const RIM_DARKENING: f64 = 1.5;
 /// How much more light the rims soak up at 0.55 um for each unit of the mass share of iron in the layer
-const IRONG_DARKENING: f64 = 9.5;
+const IRON_DARKENING: f64 = 9.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Element {
@@ -593,7 +593,7 @@ impl GeomeRecipe {
         let iron_mass = self.bulk().elements.share(Element::Fe);
         let rims = |wavelength_um: f64| {
             // how much darkening is caused due to weathering
-            self.weathering * (RIM_DARKENING + IRONG_DARKENING * iron_mass * 0.55 / wavelength_um)
+            self.weathering * (RIM_DARKENING + IRON_DARKENING * iron_mass * 0.55 / wavelength_um)
         };
 
         // get the volume of each mineral
