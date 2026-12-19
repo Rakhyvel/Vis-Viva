@@ -5,21 +5,26 @@ use nalgebra_glm::vec3;
 use rand::Rng;
 
 use crate::{
-    astro::{epoch::EphemerisTime, state::State, units::SUN_MU},
+    astro::{
+        epoch::EphemerisTime,
+        state::State,
+        units::{METERS_PER_EARTH_RADIUS, SUN_MU},
+    },
     generation::{lexicon::Lexicon, solar_system_gen},
     sim::{
         atmosphere::Atmosphere,
-        bodies::{Body, Category, TileMap, TileSets},
-        classifier::{KnownAtmosphere, KnownGeomes},
+        bodies::{Body, Category, Dipole, TileMap, TileSets},
+        classifier::{KnownGeomes, Survey},
         docking::{next_free_port, Docking, PortHost},
         geomes,
         hierarchy::{Named, ParentBody},
+        induction::{Induction, OutsideField},
         industry::{deliver_craft, Factory},
         life_support::Station,
         parts::{id_hash, PartInventory, PartRegistry},
         propulsion::spawn_craft,
         resources::{Electrolyzer, Resource, ResourceStore, SolarPanel},
-        sensor::Observations,
+        sensor::{KnownProperties, Observations},
         world_position::WorldPosition,
     },
 };
@@ -49,7 +54,10 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
             volatiles: 0.0,
             crustal_metals: 0.0,
             tidal_heating: 0.0,
-            magnetic_field: true,
+            magnetic_field: Some(Dipole {
+                surface_tesla: 1e-4,
+                tilt: 0.0,
+            }),
             density: 1.0,
             mu: SUN_MU,
         },
@@ -297,13 +305,19 @@ fn spawn_body(
         true_geomes,
         known_geomes,
         observations,
+        KnownProperties::default(),
     ));
     if let Some(parent) = parent {
         world.insert_one(entity, parent).unwrap()
     }
     if body.tile_class().is_some() {
+        let parent = parent.expect("every body with ground orbits another").id;
+        let induction = Induction {
+            radius_m: body.body_radius * METERS_PER_EARTH_RADIUS,
+            field: OutsideField::around(world, &state, parent),
+        };
         world
-            .insert_one(entity, KnownAtmosphere::unknown(&body))
+            .insert(entity, (Survey::unknown(&body, induction), induction))
             .expect("body just spawned");
     }
     if let Some(air) = Atmosphere::of(&body) {

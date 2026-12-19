@@ -457,12 +457,14 @@ fn crust(body: &Body, lowland: bool) -> CrustGeome {
 
 fn mantle(body: &Body) -> MantleGeome {
     const OCEAN_RADIUS: f64 = 0.4;
+    // a core this heavy reaches up to the crust (Hauck et al. 2013)
+    const CORE_UNDER_CRUST: f64 = 0.55;
 
     // water needs heat, from tidal heating or geothermals
     let heated = body.tidal_heating > TIDALLY_HEATED || body.body_radius > OCEAN_RADIUS;
     if body.volatiles > ICY && heated {
         MantleGeome::Ocean
-    } else if body.crustal_metals > IRON_RICH {
+    } else if body.core_mass_fraction > CORE_UNDER_CRUST {
         MantleGeome::Iron
     } else {
         MantleGeome::Rock
@@ -489,7 +491,7 @@ mod tests {
             volatiles: 0.0,
             crustal_metals: 0.3,
             tidal_heating: 0.0,
-            magnetic_field: false,
+            magnetic_field: None,
             density: 3.3,
             mu: 0.0,
         }
@@ -767,5 +769,17 @@ mod tests {
         for crust in [CrustGeome::Mafic, CrustGeome::Basaltic] {
             assert!((0.1..1.0).contains(&thorium(crust)), "{crust:?}");
         }
+    }
+
+    #[test]
+    fn mercury_has_its_core_under_the_crust_but_the_moon_has_rock_rich_in_iron() {
+        let mercury = Body {
+            body_radius: 0.38,
+            core_mass_fraction: 0.7,
+            crustal_metals: 0.01,
+            ..moon()
+        };
+        assert_eq!(mantle(&mercury), MantleGeome::Iron);
+        assert_eq!(mantle(&moon()), MantleGeome::Rock);
     }
 }

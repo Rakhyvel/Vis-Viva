@@ -9,4 +9,5 @@
   - big craters
   - patches of different kinds of rock
   - clouds!
+- searching for stuff, and choosing the sensors that'll help you get that
 - watching the tiles become classified from an orbiter in polar orbit

@@ -348,6 +348,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] render icon of the body in the panel
   - [ ] what a sensor actually sees in the card! rendered on GPU
   - [ ] use the HYG star database csv instead of generating random stars
+  - [ ] aurora
   - [ ] sounds whenever stuff commits or changes
     - [ ] little SSTV header chirp whenever you take a measurement with a probe
     - [ ] drill whir for part fabrication done

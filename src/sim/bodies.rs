@@ -20,11 +20,19 @@ pub struct Body {
     pub temperature: f64,        // In K
     pub core_mass_fraction: f64, // how much the core takes up the mass of the body
     pub volatiles: f64,          // ice mass frac
-    pub crustal_metals: f64,     // (crustal!) iron mass frac
+    pub crustal_metals: f64,     // how much iron is bound up by oxygen
     pub tidal_heating: f64,      // motion of the ocean, or whatever
-    pub magnetic_field: bool,
+    pub magnetic_field: Option<Dipole>,
     pub density: f64, // In g/cm^3
     pub mu: f64,      // In (earth radii)^3 * years^-2
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dipole {
+    /// how strong the field is at the equator of the surface/cloud tops, in T
+    pub surface_tesla: f64,
+    /// angle between the magnet and the spin axis [rad]
+    pub tilt: f64,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -277,7 +285,7 @@ mod tests {
             volatiles: 0.0,
             crustal_metals: 0.2,
             tidal_heating: 0.0,
-            magnetic_field: false,
+            magnetic_field: None,
             density: 5.5,
             mu: 0.0,
         }

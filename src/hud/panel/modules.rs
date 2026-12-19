@@ -595,7 +595,9 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
         },
         ctx,
     ));
-    out.push(SensorView::new(shades.clone(), VIEW_PIXELS, 128.0));
+    if instrument.has_scope() {
+        out.push(SensorView::new(shades.clone(), VIEW_PIXELS, 128.0));
+    }
     out.push(stat_row(
         "Tiles seen",
         coverage.clone(),
@@ -637,9 +639,11 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
                     _ => "-".into(),
                 },
             );
-            *shades.borrow_mut() = view
-                .map(|(body, pixels)| pixel_shades(world, body, sensor.instrument, &pixels))
-                .unwrap_or_default();
+            if sensor.instrument.has_scope() {
+                *shades.borrow_mut() = view
+                    .map(|(body, pixels)| pixel_shades(world, body, sensor.instrument, &pixels))
+                    .unwrap_or_default();
+            }
         }));
 
     out

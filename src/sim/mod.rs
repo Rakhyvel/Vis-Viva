@@ -28,6 +28,7 @@ pub mod docking;
 pub mod events;
 pub mod geomes;
 pub mod hierarchy;
+pub mod induction;
 pub mod industry;
 pub mod life_support;
 pub mod minerals;

@@ -14,11 +14,12 @@ use crate::{
     },
     sim::{
         atmosphere::{Atmosphere, Gas},
-        bodies::Body,
-        classifier::KnownAtmosphere,
+        bodies::{Body, Dipole},
+        classifier::Survey,
         hierarchy::{Named, ParentBody},
         parts::PartInventory,
         propulsion::Craft,
+        sensor::{BodyProperty, KnownProperties},
     },
 };
 pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
@@ -30,7 +31,17 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
 
     let mut out = Section::default();
 
-    let known_air = ctx.world.get::<&KnownAtmosphere>(selected).ok();
+    let known = ctx
+        .world
+        .get::<&KnownProperties>(selected)
+        .expect("every body has KnownProperties");
+    let field = if known.knows(BodyProperty::MagneticField) {
+        body.magnetic_field.map_or("none".into(), field_row)
+    } else {
+        "-".into()
+    };
+
+    let known_air = ctx.world.get::<&Survey>(selected).ok();
     let (air, pressure, temperature) = match known_air.as_deref() {
         Some(known) if known.read => air_rows(known),
         _ => ("-".into(), "-".into(), "-".into()),
@@ -79,7 +90,7 @@ pub fn body_selection(ctx: &PanelCtx, selected: Entity) -> Section {
         ("Temperature", temperature),
         // TODO: Replace the following with sensor estimates
         ("Core mass", String::from("-")),
-        ("Magnetic field", String::from("-")),
+        ("Magnetic field", field),
     ] {
         physical.push(stat_row(k, v, STYLE.text, WIDTH, ctx.app));
     }
@@ -153,7 +164,7 @@ fn entity_link(ctx: &PanelCtx, entity: Entity) -> Button<CommandMessages> {
         .on_click(CommandMessages::SelectEntity { entity })
 }
 
-fn air_rows(known: &KnownAtmosphere) -> (String, String, String) {
+fn air_rows(known: &Survey) -> (String, String, String) {
     let (low, high) = known.likely_range();
     let pressure = match (low.air, high.air) {
         (None, None) => "none".to_string(),
@@ -171,6 +182,15 @@ fn air_rows(known: &KnownAtmosphere) -> (String, String, String) {
         .air
         .map_or("none".to_string(), |air| gases(&air));
     (air, pressure, temperature)
+}
+
+/// Gives the strength of a field at the equator, in uT, and how far it leans from the spin axis
+fn field_row(dipole: Dipole) -> String {
+    format!(
+        "{} uT, {:.0} deg tilt",
+        figures(dipole.surface_tesla * 1e6),
+        dipole.tilt.to_degrees()
+    )
 }
 
 fn figures(value: f64) -> String {

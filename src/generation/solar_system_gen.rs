@@ -9,7 +9,7 @@ use crate::{
         state::State,
         units::{EARTH_MASSES_PER_SUN_MASS, EARTH_RADII_PER_AU, G, HOURS_PER_YEAR, SUN_MU},
     },
-    sim::bodies::{greenhouse_factor, Body, Category},
+    sim::bodies::{greenhouse_factor, Body, Category, Dipole},
 };
 
 const DENSITY_IRON_G_CM3: f64 = 7.8;
@@ -178,8 +178,9 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
         let spacing = compute_spacing(rng, orbital_radius_au, planet.mass());
         let room = spacing.min(inner_spacing) / (3.0 * orbital_radius_au); // don't let neighbors cross
         let planet_eccentricity = sample_eccentricity(rng, planet.body_radius).min(room);
-        planet.rotation_period_hours =
-            spin_after_tides(rng, &planet, orbital_radius_au, planet_eccentricity);
+        let spin = spin_after_tides(rng, &planet, orbital_radius_au, planet_eccentricity);
+        set_spin(rng, &mut planet, orbital_radius_au, spin);
+
         let planet_raan = rng.gen_range(0.0..2.0 * PI);
         let initial_state = State::from_kepler(
             orbital_radius_earth_radii,
@@ -225,8 +226,8 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
                 planet.mu,
             );
             // set the moon to be tidally locked
-            moon.rotation_period_hours =
-                moon_initial_state.period(planet.mu).unwrap() * HOURS_PER_YEAR;
+            let locked = moon_initial_state.period(planet.mu).unwrap() * HOURS_PER_YEAR;
+            set_spin(rng, &mut moon, planet_au, locked);
             moons.push((moon, moon_initial_state));
         }
 
@@ -266,43 +267,54 @@ fn generate_planet(
         density,
         envelope,
     ));
-    let magnetic_field: bool =
-        has_magnetic_field(body_radius, core_mass_fraction, rotation_period_hours);
-    let t_eq = calculate_bare_temperature(dist_from_sun);
-    let atmos_pressure: f64 = if envelope {
-        ENVELOPE_BAR
-    } else {
-        sample_atmos_pressure(
-            rng,
-            magnetic_field,
-            body_radius,
-            density,
-            t_eq,
-            dist_from_sun,
-        )
-    };
-    let temperature = apply_greenhouse(t_eq, atmos_pressure);
 
     pub fn mass(density: f64, body_radius: f64) -> f64 {
         (density / EARTH_DENSITY_G_CM3) * body_radius.powi(3)
     }
     let mu = G * mass(density, body_radius);
 
-    Body {
+    let mut body = Body {
         category,
         body_radius,
         rotation_period_hours,
         rotation_0: rng.gen_range(0.0..2.0 * PI),
-        temperature,
-        atmos_pressure,
+        temperature: calculate_bare_temperature(dist_from_sun),
+        atmos_pressure: 0.0, // to be set in set_spin
         core_mass_fraction,
         volatiles,
         crustal_metals,
         tidal_heating: 1.0 - ice_retention, // tides boil off a moon's ice TODO: Real tidal heating drops off much faster than this
-        magnetic_field,
+        magnetic_field: None,               // to be set in set_spin
         density,
         mu,
-    }
+    };
+    set_spin(rng, &mut body, dist_from_sun, rotation_period_hours);
+    body
+}
+
+fn set_spin(rng: &mut impl Rng, body: &mut Body, dist_from_sun: f64, rotation_period_hours: f64) {
+    body.rotation_period_hours = rotation_period_hours;
+    body.magnetic_field = has_magnetic_field(
+        body.body_radius,
+        body.core_mass_fraction,
+        rotation_period_hours,
+    )
+    .then(|| sample_dipole(rng, body.body_radius));
+
+    let t_eq = calculate_bare_temperature(dist_from_sun);
+    body.atmos_pressure = if has_envelope(body.body_radius, dist_from_sun) {
+        ENVELOPE_BAR
+    } else {
+        sample_atmos_pressure(
+            rng,
+            body.magnetic_field.is_some(),
+            body.body_radius,
+            body.density,
+            t_eq,
+            dist_from_sun,
+        )
+    };
+    body.temperature = apply_greenhouse(t_eq, body.atmos_pressure)
 }
 
 fn moon_orbits(rng: &mut impl Rng, innermost: f64, outermost: f64, max: usize) -> Vec<f64> {
@@ -521,6 +533,23 @@ fn sample_ice_fraction(dist_from_sun: f64, body_radius: f64) -> f64 {
 fn tidal_ice_retention(moon_a: f64, roche_limit: f64) -> f64 {
     let x = (moon_a / roche_limit / 8.0).clamp(0.0, 1.0);
     x * x
+}
+
+fn sample_dipole(rng: &mut impl Rng, body_radius: f64) -> Dipole {
+    // from Neptune at 14 uT to Jupiter at 417 uT at cloud tops (Connerney 2007)
+    const GIANT_TESLA: (f64, f64) = (1e-5, 5e-4);
+    const ROCKY_TESLA: (f64, f64) = (1e-5, 1e-4);
+    const MOST_TILT_DEG: f64 = 60.0;
+
+    let (low, high) = if body_radius > 1.9 {
+        GIANT_TESLA
+    } else {
+        ROCKY_TESLA
+    };
+    Dipole {
+        surface_tesla: rng.gen_range(low.ln()..high.ln()).exp(),
+        tilt: rng.gen_range(0.0..MOST_TILT_DEG).to_radians(),
+    }
 }
 
 fn has_magnetic_field(
@@ -1063,5 +1092,36 @@ mod tests {
             .collect();
         days.sort_by(f64::total_cmp);
         assert!((7.0..14.0).contains(&days[days.len() / 2]));
+    }
+
+    #[test]
+    fn every_field_comes_from_the_spin_that_the_tides_leave() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(3);
+        for _ in 0..100 {
+            let (planets, _) = generate_system(&mut rng);
+            for system in &planets {
+                let bodies = std::iter::once(&system.planet).chain(&system.moons);
+                for (body, _) in bodies {
+                    let dynamo = has_magnetic_field(
+                        body.body_radius,
+                        body.core_mass_fraction,
+                        body.rotation_period_hours,
+                    );
+                    assert_eq!(body.magnetic_field.is_some(), dynamo);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fields_are_as_strong_and_as_tilted_as_those_of_the_planets_of_the_sun() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(0);
+        for _ in 0..100 {
+            let jupiter = sample_dipole(&mut rng, 11.0);
+            assert!((1e-5..5e-4).contains(&jupiter.surface_tesla));
+            assert!((0.0..60f64.to_radians()).contains(&jupiter.tilt));
+            let earth = sample_dipole(&mut rng, 1.0);
+            assert!((1e-5..1e-4).contains(&earth.surface_tesla));
+        }
     }
 }

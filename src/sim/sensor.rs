@@ -17,6 +17,7 @@ use crate::{
         docking::{dock_root, Docking},
         geomes::{GeomeStack, TrueGeomes},
         hierarchy::ParentBody,
+        induction::{response, Induction},
         minerals::{Element, GeomeRecipe, Mineral},
         optics::AirColumn,
         photometry::{normal_albedo, radiance_factor, Geometry},
@@ -34,15 +35,17 @@ pub enum Instrument {
     IrRadiometer,
     GammaRaySpectrometer,
     Radar,
+    Magnetometer,
 }
 
 impl Instrument {
-    pub const ALL: [Instrument; 5] = [
+    pub const ALL: [Instrument; 6] = [
         Instrument::IrSpectrometer,
         Instrument::NeutronSpectrometer,
         Instrument::IrRadiometer,
         Instrument::GammaRaySpectrometer,
         Instrument::Radar,
+        Instrument::Magnetometer,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -52,6 +55,7 @@ impl Instrument {
             Instrument::IrRadiometer => "IR radiometer",
             Instrument::GammaRaySpectrometer => "Gamma-ray spectrometer",
             Instrument::Radar => "Radar",
+            Instrument::Magnetometer => "Magnetometer",
         }
     }
 
@@ -63,6 +67,7 @@ impl Instrument {
             Instrument::IrRadiometer => 0.05,
             Instrument::GammaRaySpectrometer => 0.1,
             Instrument::Radar => 1.0,
+            Instrument::Magnetometer => f64::INFINITY,
         }
     }
 
@@ -73,8 +78,13 @@ impl Instrument {
             Instrument::NeutronSpectrometer
             | Instrument::IrRadiometer
             | Instrument::Radar
+            | Instrument::Magnetometer
             | Instrument::GammaRaySpectrometer => false,
         }
+    }
+
+    pub fn has_scope(&self) -> bool {
+        *self != Instrument::Magnetometer
     }
 
     pub fn layer_signature(&self, layer: &GeomeRecipe) -> Vec<Band> {
@@ -84,6 +94,19 @@ impl Instrument {
             Instrument::IrRadiometer => radiometer_signature(layer),
             Instrument::GammaRaySpectrometer => gamma_signature(layer),
             Instrument::Radar => radar_signature(layer),
+            Instrument::Magnetometer => unreachable!("magnetometer reads the whole body"),
+        }
+    }
+
+    pub fn reveals(&self) -> &'static [BodyProperty] {
+        match self {
+            Instrument::Magnetometer => &[BodyProperty::MagneticField],
+
+            Instrument::IrSpectrometer
+            | Instrument::NeutronSpectrometer
+            | Instrument::IrRadiometer
+            | Instrument::Radar
+            | Instrument::GammaRaySpectrometer => &[],
         }
     }
 
@@ -139,6 +162,22 @@ impl Instrument {
                 offset: 0.0,
                 gain: 1.0,
             }],
+
+            // Neither band is affected by air
+            Instrument::Magnetometer => vec![
+                AirEffect {
+                    offset: 0.0,
+                    gain: 1.0,
+                };
+                2
+            ],
+        }
+    }
+
+    pub fn signature_on(&self, stack: &GeomeStack, induction: &Induction) -> Vec<Band> {
+        match self {
+            Instrument::Magnetometer => magnetometer_signature(stack, induction),
+            _ => self.signature(stack),
         }
     }
 
@@ -146,7 +185,7 @@ impl Instrument {
         SIGNATURES
             .iter()
             .find(|(instrument, s, _)| instrument == self && s == stack)
-            .expect("SIGNATURES holds every instrument and stack")
+            .expect("SIGNATURES holds every instrument that reads the ground, and every stack")
             .2
             .clone()
     }
@@ -182,6 +221,7 @@ impl Instrument {
             Instrument::IrRadiometer => 0.03,
             Instrument::GammaRaySpectrometer => 1.0,
             Instrument::Radar => 0.01,
+            Instrument::Magnetometer => 5.0, // noisy!
         }
     }
 }
@@ -190,6 +230,7 @@ impl Instrument {
 static SIGNATURES: LazyLock<Vec<(Instrument, GeomeStack, Vec<Band>)>> = LazyLock::new(|| {
     Instrument::ALL
         .iter()
+        .filter(|&&instrument| instrument != Instrument::Magnetometer)
         .flat_map(|&instrument| {
             GeomeStack::all()
                 .into_iter()
@@ -246,6 +287,26 @@ impl TileObservation {
             *mean += share * (z - *mean);
         }
         self.airmass += share * (airmass - self.airmass)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyProperty {
+    MagneticField,
+}
+
+#[derive(Debug, Default)]
+pub struct KnownProperties(Vec<BodyProperty>);
+
+impl KnownProperties {
+    pub fn knows(&self, property: BodyProperty) -> bool {
+        self.0.contains(&property)
+    }
+
+    fn learn(&mut self, property: BodyProperty) {
+        if !self.knows(property) {
+            self.0.push(property);
+        }
     }
 }
 
@@ -436,6 +497,7 @@ pub fn pixel_shades(
         .get::<&TrueGeomes>(body)
         .expect("every body has TrueGeomes");
     let air = air_of(world, body);
+    let induction = world.get::<&Induction>(body).ok();
     pixels
         .iter()
         .map(|pixel| match *pixel {
@@ -446,7 +508,12 @@ pub fn pixel_shades(
                 geometry,
             } => {
                 let stack = &geomes.0[tile as usize];
-                Some(tile_shade(instrument, body, tile, stack, geometry, air))
+                let induction = induction
+                    .as_deref()
+                    .expect("every body with tiles has an Induction");
+                Some(tile_shade(
+                    instrument, body, tile, stack, geometry, air, induction,
+                ))
             }
             // A body with no tiles has no grains to scatter, just do lambert
             Pixel::Body {
@@ -468,6 +535,7 @@ fn tile_shade(
     stack: &GeomeStack,
     geometry: Geometry,
     air: AirColumn,
+    induction: &Induction,
 ) -> f64 {
     // the reading of the first band, scaled from `low` to `high`
     let scaled = |band: usize, low: f64, high: f64| {
@@ -483,6 +551,7 @@ fn tile_shade(
             stack,
             exact,
             path,
+            induction,
             &mut rand::thread_rng(),
         )[band];
         ((value - low) / (high - low)).clamp(0.0, 1.0)
@@ -498,7 +567,8 @@ fn tile_shade(
         Instrument::IrRadiometer => scaled(0, 1.0, 4.0),
         // iron, from none to 20 wt%
         Instrument::GammaRaySpectrometer => scaled(2, 0.0, 20.0),
-        Instrument::Radar => scaled(0, 0.0, 3.0),
+        Instrument::Radar => scaled(0, 0.0, 0.3),
+        Instrument::Magnetometer => scaled(0, 0.0, 200.0), // TODO: Doesn't make sense to have a scope?!
     }
 }
 
@@ -525,8 +595,14 @@ pub fn take_samples(world: &World, from: EphemerisTime, to: EphemerisTime) -> Ve
         for k in first..=last {
             let t = EphemerisTime::epoch() + EphemerisTime::from_secs(k as f64 * cadence);
             if let Some((body, pixels)) = sensor_pixels(world, module, t, SAMPLE_PIXELS) {
-                observe(world, body, sensor.instrument, &pixels, &mut rng);
-                if !observed.contains(&body) {
+                for &property in sensor.instrument.reveals() {
+                    world
+                        .get::<&mut KnownProperties>(body)
+                        .expect("every body has KnownProperties")
+                        .learn(property);
+                }
+                let read_ground = observe(world, body, sensor.instrument, &pixels, &mut rng);
+                if read_ground && !observed.contains(&body) {
                     observed.push(body);
                 }
             }
@@ -542,7 +618,7 @@ fn observe(
     instrument: Instrument,
     pixels: &[Pixel],
     rng: &mut impl Rng,
-) {
+) -> bool {
     let seen: Vec<(u32, Geometry)> = pixels
         .iter()
         .filter_map(|pixel| match *pixel {
@@ -554,7 +630,7 @@ fn observe(
         })
         .collect();
     if seen.is_empty() {
-        return;
+        return false;
     }
 
     let geomes = world
@@ -562,6 +638,9 @@ fn observe(
         .expect("every body has TrueGeomes");
 
     let air = air_of(world, body);
+    let induction = *world
+        .get::<&Induction>(body)
+        .expect("every body with tiles has an Induction");
     let sunlit = instrument.needs_sunlight();
     // Map each observed tile to the light it sends from its share of the pixels hitting the body
     let mut footprint: HashMap<u32, (f64, f64)> = HashMap::new();
@@ -586,9 +665,11 @@ fn observe(
             air,
             airmass: paths / weight,
         };
-        let z = reading(instrument, body, tile, stack, weight, path, rng);
+        let z = reading(instrument, body, tile, stack, weight, path, &induction, rng);
         observations.add(instrument, tile, &z, weight, path.airmass);
     }
+
+    true
 }
 
 /// How many tiles of `body` the `instrument` has seen, out of all of its tiles
@@ -706,6 +787,30 @@ fn radar_signature(layer: &GeomeRecipe) -> Vec<Band> {
     }]
 }
 
+/// Get the in-phase and quadrature reponses
+fn magnetometer_signature(stack: &GeomeStack, induction: &Induction) -> Vec<Band> {
+    const SPREAD: f64 = 0.01;
+    const FLOOR: f64 = 0.1;
+
+    let conductivity = stack.mantle.recipe().bulk().magnetic.conductivity;
+    let field = induction.field;
+    let answer = response(
+        conductivity,
+        induction.radius_m,
+        induction.radius_m,
+        field.period_s,
+    );
+    [answer.re, -answer.im]
+        .map(|share| {
+            let mean = field.nanotesla * share;
+            Band {
+                mean,
+                sigma: SPREAD * mean + FLOOR,
+            }
+        })
+        .into()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AirPath {
     pub air: AirColumn,
@@ -742,6 +847,7 @@ pub fn reading(
     stack: &GeomeStack,
     weight: f64,
     path: AirPath,
+    induction: &Induction,
     rng: &mut impl Rng,
 ) -> Vec<f64> {
     // Give each tile a fixed difference from the mean of its geome
@@ -753,7 +859,7 @@ pub fn reading(
     // Give more noise to a tile that sends less light to the sensor
     let noise = instrument.noise() / weight.sqrt();
     let ground: Vec<f64> = instrument
-        .signature(stack)
+        .signature_on(stack, induction)
         .iter()
         .map(|band| {
             let v: f64 = tile_rng.sample(StandardNormal);
@@ -784,6 +890,7 @@ mod tests {
             atmosphere::rocky,
             bodies::Category,
             geomes::{CrustGeome, MantleGeome, SurfaceGeome},
+            induction::{OutsideField, EUROPA},
             resources::test_world::{host, panel},
         },
     };
@@ -822,7 +929,7 @@ mod tests {
             volatiles: 0.0,
             crustal_metals: 0.0,
             tidal_heating: 0.0,
-            magnetic_field: false,
+            magnetic_field: None,
             density: 3.0,
             mu: 1.0,
         }
@@ -841,7 +948,15 @@ mod tests {
             pos: vec3(-EARTH_RADII_PER_AU, 0.0, 0.0),
         };
         let observations = Observations::new(tiles.tris.len());
-        let body = world.spawn((test_body(), noon, tiles, geomes, observations));
+        let body = world.spawn((
+            test_body(),
+            noon,
+            tiles,
+            geomes,
+            observations,
+            EUROPA,
+            KnownProperties::default(),
+        ));
         let state = State {
             r: vec3(2.0, 0.0, 0.0),
             v: vec3(0.0, 0.5f64.sqrt(), 0.0),
@@ -926,7 +1041,16 @@ mod tests {
             air: AirColumn::CLEAR,
             airmass: 2.0,
         };
-        reading(IR, Entity::DANGLING, tile, &fresh_mare, weight, clear, rng)
+        reading(
+            IR,
+            Entity::DANGLING,
+            tile,
+            &fresh_mare,
+            weight,
+            clear,
+            &EUROPA,
+            rng,
+        )
     }
 
     #[test]
@@ -1270,6 +1394,7 @@ mod tests {
                 &ground,
                 geometry,
                 AirColumn::CLEAR,
+                &EUROPA,
             )
         };
         assert!(shade(CrustGeome::Ice, 1.0) < 0.2);
@@ -1292,6 +1417,7 @@ mod tests {
                 &ground,
                 Geometry::OVERHEAD,
                 clear,
+                &EUROPA,
             )
         };
         assert!(shade(Some(SurfaceGeome::Regolith)) < 0.3);
@@ -1344,5 +1470,49 @@ mod tests {
             gain: 1.0,
         };
         assert_eq!(RADAR.through_air(&venus, 1.0), vec![clear]);
+    }
+
+    const MAGNETOMETER: Instrument = Instrument::Magnetometer;
+
+    #[test]
+    fn the_magnetometer_reads_an_ocean_lagging_iron_in_step_and_rock_not_at_all() {
+        let field = |mantle| {
+            let ice = stack(None, CrustGeome::Ice, mantle);
+            let bands = MAGNETOMETER.signature_on(&ice, &EUROPA);
+            (bands[0].mean, bands[1].mean)
+        };
+        let (ocean, ocean_lag) = field(MantleGeome::Ocean);
+        let (iron, iron_lag) = field(MantleGeome::Iron);
+        let (rock, rock_lag) = field(MantleGeome::Rock);
+        assert!(ocean > 0.8 * 200.0 && ocean_lag > 5.0);
+        assert!(iron > ocean && iron_lag < 0.1);
+        assert!(rock < 0.1 && rock_lag < 0.1);
+    }
+
+    #[test]
+    fn a_body_with_no_swinging_field_around_it_gives_the_magnetometer_nothing() {
+        let still = Induction {
+            field: OutsideField {
+                nanotesla: 0.0,
+                ..EUROPA.field
+            },
+            ..EUROPA
+        };
+        let ocean = stack(None, CrustGeome::Ice, MantleGeome::Ocean);
+        assert!(MAGNETOMETER
+            .signature_on(&ocean, &still)
+            .iter()
+            .all(|band| band.mean == 0.0));
+    }
+
+    #[test]
+    fn a_magnetometer_finds_out_the_field_of_the_body_it_orbits() {
+        let (mut world, _, body) = orbiting(0.0);
+        for (_, sensor) in world.query_mut::<&mut Sensor>() {
+            sensor.instrument = Instrument::Magnetometer;
+        }
+        ten_cadences(&world);
+        let known = world.get::<&KnownProperties>(body).unwrap();
+        assert!(known.knows(BodyProperty::MagneticField));
     }
 }
