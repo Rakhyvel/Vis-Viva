@@ -946,4 +946,29 @@ mod tests {
         );
         assert!(ejecta_chance > 0.99);
     }
+
+    #[test]
+    fn iron_in_gamma_rays_splits_mare_dust_from_basalt_dust_that_read_alike_in_ir() {
+        let mare_dust = GeomeStack {
+            surface: Some(SurfaceGeome::Regolith),
+            crust: CrustGeome::Mafic,
+            mantle: MantleGeome::Rock,
+        };
+        let mafic = |observations: &Observations| {
+            share(&posterior(observations, 0, &clear()), |stack| {
+                stack.crust == CrustGeome::Mafic
+            })
+        };
+        let mut observations = reads_like(mare_dust, 10.0);
+        let ir_only = mafic(&observations);
+        let gamma = Instrument::GammaRaySpectrometer;
+        let counts: Vec<f64> = gamma
+            .signature(&mare_dust)
+            .iter()
+            .map(|band| band.mean)
+            .collect();
+        observations.add(gamma, 0, &counts, 10.0 * PASS, 1.0);
+        assert!(ir_only < 0.9);
+        assert!(mafic(&observations) > 0.99);
+    }
 }

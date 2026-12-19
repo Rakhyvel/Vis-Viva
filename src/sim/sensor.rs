@@ -32,13 +32,15 @@ pub enum Instrument {
     IrSpectrometer,
     NeutronSpectrometer,
     IrRadiometer,
+    GammaRaySpectrometer,
 }
 
 impl Instrument {
-    pub const ALL: [Instrument; 3] = [
+    pub const ALL: [Instrument; 4] = [
         Instrument::IrSpectrometer,
         Instrument::NeutronSpectrometer,
         Instrument::IrRadiometer,
+        Instrument::GammaRaySpectrometer,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -46,6 +48,7 @@ impl Instrument {
             Instrument::IrSpectrometer => "IR spectrometer",
             Instrument::NeutronSpectrometer => "Neutron spectrometer",
             Instrument::IrRadiometer => "IR radiometer",
+            Instrument::GammaRaySpectrometer => "Gamma-ray spectrometer",
         }
     }
 
@@ -55,6 +58,7 @@ impl Instrument {
             Instrument::IrSpectrometer => 1e-5,
             Instrument::NeutronSpectrometer => 0.5,
             Instrument::IrRadiometer => 0.05,
+            Instrument::GammaRaySpectrometer => 0.1,
         }
     }
 
@@ -62,7 +66,9 @@ impl Instrument {
         match self {
             Instrument::IrSpectrometer => true,
 
-            Instrument::NeutronSpectrometer | Instrument::IrRadiometer => false,
+            Instrument::NeutronSpectrometer
+            | Instrument::IrRadiometer
+            | Instrument::GammaRaySpectrometer => false,
         }
     }
 
@@ -71,6 +77,7 @@ impl Instrument {
             Instrument::IrSpectrometer => ir_signature(layer),
             Instrument::NeutronSpectrometer => neutron_signature(layer),
             Instrument::IrRadiometer => radiometer_signature(layer),
+            Instrument::GammaRaySpectrometer => gamma_signature(layer),
         }
     }
 
@@ -113,6 +120,13 @@ impl Instrument {
                     gain,
                 }]
             }
+
+            Instrument::GammaRaySpectrometer => {
+                // air soaks up 0.052 cm^2/g of 1.5 MeV gamma rays (Hubbell and Seltzer 2004), so they fade over 19 g/cm^2
+                const FADE_G_CM2: f64 = 19.0;
+                let gain = (-air.mass_g_cm2 * airmass / FADE_G_CM2).exp();
+                vec![AirEffect { offset: 0.0, gain }; 3]
+            }
         }
     }
 
@@ -154,6 +168,7 @@ impl Instrument {
             Instrument::IrSpectrometer => 0.01,
             Instrument::NeutronSpectrometer => 0.02,
             Instrument::IrRadiometer => 0.03,
+            Instrument::GammaRaySpectrometer => 1.0,
         }
     }
 }
@@ -442,7 +457,7 @@ fn tile_shade(
     air: AirColumn,
 ) -> f64 {
     // the reading of the first band, scaled from `low` to `high`
-    let scaled = |low: f64, high: f64| {
+    let scaled = |band: usize, low: f64, high: f64| {
         let path = AirPath {
             air,
             airmass: airmass(instrument.needs_sunlight(), geometry),
@@ -456,7 +471,7 @@ fn tile_shade(
             exact,
             path,
             &mut rand::thread_rng(),
-        )[0];
+        )[band];
         ((value - low) / (high - low)).clamp(0.0, 1.0)
     };
 
@@ -465,9 +480,11 @@ fn tile_shade(
             light_shade(radiance_factor(stack.single_scattering_albedo(), geometry))
         }
         // from no neutrons to every neutron that dry ground sends
-        Instrument::NeutronSpectrometer => scaled(0.0, 1.0),
+        Instrument::NeutronSpectrometer => scaled(0, 0.0, 1.0),
         // thermal intertia from 1e1 to 1e4
-        Instrument::IrRadiometer => scaled(1.0, 4.0),
+        Instrument::IrRadiometer => scaled(0, 1.0, 4.0),
+        // iron, from none to 20 wt%
+        Instrument::GammaRaySpectrometer => scaled(2, 1.0, 4.0),
     }
 }
 
@@ -640,6 +657,23 @@ fn radiometer_signature(layer: &GeomeRecipe) -> Vec<Band> {
         mean: layer.thermal_inertia().log10(),
         sigma: SPREAD,
     }]
+}
+
+/// Get the wt% K, ppm Th, and wt% Fe
+fn gamma_signature(layer: &GeomeRecipe) -> Vec<Band> {
+    const SPREAD: f64 = 0.1;
+    const FLOOR: f64 = 0.05;
+
+    let elements = layer.bulk().elements;
+    let potassium = 100.0 * elements.share(Element::K);
+    let thorium = 1e6 * elements.share(Element::Th);
+    let iron = 100.0 * elements.share(Element::Fe);
+    [potassium, thorium, iron]
+        .map(|mean| Band {
+            mean,
+            sigma: SPREAD * mean + FLOOR,
+        })
+        .into()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1232,5 +1266,24 @@ mod tests {
         };
         assert!(shade(Some(SurfaceGeome::Regolith)) < 0.3);
         assert!(shade(None) > 0.7);
+    }
+
+    const GAMMA: Instrument = Instrument::GammaRaySpectrometer;
+
+    #[test]
+    fn gamma_rays_show_felsic_rich_in_potassium_and_thorium_and_mare_rich_in_iron() {
+        let read = |crust| GAMMA.signature(&stack(None, crust, MantleGeome::Rock));
+        let [k, th, _] = [0, 1, 2].map(|band| read(CrustGeome::Felsic)[band].mean);
+        assert!(k > 2.0 && th > 5.0);
+        let iron = |crust| read(crust)[2].mean;
+        assert!(iron(CrustGeome::Mafic) > 1.8 * iron(CrustGeome::Basaltic));
+    }
+
+    #[test]
+    fn the_air_of_mars_lets_about_half_the_gamma_rays_through_and_the_air_of_earth_none() {
+        let earth = AirColumn::of(&rocky(255.0, 288.0, 1.013), 9.81);
+        let mars = AirColumn::of(&rocky(206.0, 210.0, 0.006), 3.72);
+        assert!(GAMMA.through_air(&earth, 1.0)[0].gain < 1e-20);
+        assert!((0.3..0.6).contains(&GAMMA.through_air(&mars, 1.0)[0].gain));
     }
 }

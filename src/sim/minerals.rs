@@ -31,10 +31,11 @@ pub enum Element {
     Ti,
     Fe,
     Ni,
+    Th,
 }
 
 impl Element {
-    pub const ALL: [Element; 12] = [
+    pub const ALL: [Element; 13] = [
         Element::H,
         Element::O,
         Element::Na,
@@ -47,6 +48,7 @@ impl Element {
         Element::Ti,
         Element::Fe,
         Element::Ni,
+        Element::Th,
     ];
 
     pub fn atomic_mass(self) -> f64 {
@@ -63,6 +65,7 @@ impl Element {
             Element::Ti => 47.867,
             Element::Fe => 55.845,
             Element::Ni => 58.693,
+            Element::Th => 232.04,
         }
     }
 
@@ -89,6 +92,16 @@ impl ElementalComposition {
         // divide by the mass of the formula unit, so shares add up to 1
         let total: f64 = masses.iter().sum();
         Self(masses.map(|mass| mass / total))
+    }
+
+    /// Amend the composition with trace elements
+    pub fn with_traces(self, traces: &[(Element, f64)]) -> Self {
+        let added: f64 = traces.iter().map(|(_, share)| share).sum();
+        let mut shares = self.0.map(|share| share * (1.0 - added));
+        for &(element, share) in traces {
+            shares[element.index()] += share
+        }
+        Self(shares)
     }
 
     /// How much mass of the elemental composition `element` takes up
@@ -184,7 +197,7 @@ impl Mineral {
     /// Susceptibilities are from Hunt, Moskowitz and Banerjee (1995)
     /// Thermal conductivities are from Horai (1971) and Clauser and Huenges (1995).
     /// Electrical conductivities are at room temp and only to an order of magnitude
-    /// /// Specific heats are from Robie and Hemingway (1995)
+    /// Specific heats are from Robie and Hemingway (1995)
     pub fn properties(self) -> MineralProperties {
         use Element::*;
         match self {
@@ -219,7 +232,8 @@ impl Mineral {
                     (Fe, 0.2),
                     (Si, 1.0),
                     (O, 3.0),
-                ]),
+                ])
+                .with_traces(&[(Th, 0.1e-6)]),
                 spectrum: SpectralSignature {
                     reflectance: [0.30, 0.28, 0.22],
                     // iron bands at 0.9 and 1.9 um
@@ -244,7 +258,8 @@ impl Mineral {
                     (Fe, 0.3),
                     (Si, 1.0),
                     (O, 3.0),
-                ]),
+                ])
+                .with_traces(&[(K, 500e-6), (Th, 0.5e-6)]),
                 spectrum: SpectralSignature {
                     reflectance: [0.20, 0.18, 0.14],
                     // more calcium moves the bands out to about 1.0 and 2.3 um
@@ -269,7 +284,8 @@ impl Mineral {
                     (Al, 1.95),
                     (Si, 2.05),
                     (O, 8.0),
-                ]),
+                ])
+                .with_traces(&[(K, 700e-6), (Th, 0.1e-6)]),
                 spectrum: SpectralSignature {
                     reflectance: [0.75, 0.74, 0.70],
                     // a weak band near 1.25 um from traces of iron that the formula leaves out
@@ -293,7 +309,9 @@ impl Mineral {
                     (Al, 1.0),
                     (Si, 3.0),
                     (O, 8.0),
-                ]),
+                ])
+                // the zircon and monazite of granite holds most of its Th, and grow with its K-feldspar
+                .with_traces(&[(Th, 25e-6)]),
                 spectrum: SpectralSignature {
                     reflectance: [0.80, 0.78, 0.72],
                     band_depths: [0.0, 0.0, 0.0],
@@ -928,5 +946,13 @@ mod tests {
     fn the_heat_of_a_mix_adds_up_by_mass() {
         let bulk = solid(&[(Mineral::WaterIce, 0.5), (Mineral::Quartz, 0.5)], 0.0).bulk();
         assert!((bulk.specific_heat - (2050.0 + 740.0) / 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn traces_take_their_share_of_the_mass_and_scale_the_rest_down() {
+        let quartz = ElementalComposition::from_formula(&[(Element::Si, 1.0), (Element::O, 2.0)]);
+        let traced = quartz.with_traces(&[(Element::Th, 0.01)]);
+        assert!((traced.share(Element::Th) - 0.01).abs() < 1e-15);
+        assert!((traced.share(Element::Si) - 0.99 * quartz.share(Element::Si)).abs() < 1e-15);
     }
 }

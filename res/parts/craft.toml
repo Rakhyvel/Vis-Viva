@@ -5,7 +5,7 @@ desc = 'A tiny disposable probe. Carries sensors and not much else. Use it to sc
 dry_mass_kg = 159.0
 energy_kwh = 1800.0
 inputs = { metal = 2 }
-ports = 8
+ports = 9
 ports_required = 1
 isp = 45000.0
 
@@ -33,6 +33,14 @@ kind = "sensor"
 instrument = "ir_radiometer"
 power_watts = 10.0
 fov_deg = 10.0
+cadence_s = 60.0
+
+# Gamma rays leave the ground in every direction too, like those that Lunar Prospector and Mars Odyssey mapped
+[[parts.modules]]
+kind = "sensor"
+instrument = "gamma_ray_spectrometer"
+power_watts = 5.0
+fov_deg = 90.0
 cadence_s = 60.0
 
 

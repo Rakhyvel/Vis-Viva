@@ -758,4 +758,14 @@ mod tests {
         // 5 m of regolith over 100 m depth sends 1 - exp(-0.05) of the signal
         assert!((deep[0] - (1.0 - (-0.05f64).exp())).abs() < 1e-12);
     }
+
+    #[test]
+    fn felsic_crust_has_as_much_thorium_as_the_continents_and_the_basalts_far_less() {
+        // Th 10.5 ppm in the upper continental crust (Rudnick and Gao 2014), and 0.1 to 1 ppm in mare and sea floor basalts
+        let thorium = |crust: CrustGeome| 1e6 * crust.recipe().bulk().elements.share(Element::Th);
+        assert!((7.0..14.0).contains(&thorium(CrustGeome::Felsic)));
+        for crust in [CrustGeome::Mafic, CrustGeome::Basaltic] {
+            assert!((0.1..1.0).contains(&thorium(crust)), "{crust:?}");
+        }
+    }
 }
