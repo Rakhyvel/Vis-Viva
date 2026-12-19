@@ -33,14 +33,16 @@ pub enum Instrument {
     NeutronSpectrometer,
     IrRadiometer,
     GammaRaySpectrometer,
+    Radar,
 }
 
 impl Instrument {
-    pub const ALL: [Instrument; 4] = [
+    pub const ALL: [Instrument; 5] = [
         Instrument::IrSpectrometer,
         Instrument::NeutronSpectrometer,
         Instrument::IrRadiometer,
         Instrument::GammaRaySpectrometer,
+        Instrument::Radar,
     ];
 
     pub fn name(&self) -> &'static str {
@@ -49,6 +51,7 @@ impl Instrument {
             Instrument::NeutronSpectrometer => "Neutron spectrometer",
             Instrument::IrRadiometer => "IR radiometer",
             Instrument::GammaRaySpectrometer => "Gamma-ray spectrometer",
+            Instrument::Radar => "Radar",
         }
     }
 
@@ -59,6 +62,7 @@ impl Instrument {
             Instrument::NeutronSpectrometer => 0.5,
             Instrument::IrRadiometer => 0.05,
             Instrument::GammaRaySpectrometer => 0.1,
+            Instrument::Radar => 1.0,
         }
     }
 
@@ -68,6 +72,7 @@ impl Instrument {
 
             Instrument::NeutronSpectrometer
             | Instrument::IrRadiometer
+            | Instrument::Radar
             | Instrument::GammaRaySpectrometer => false,
         }
     }
@@ -78,6 +83,7 @@ impl Instrument {
             Instrument::NeutronSpectrometer => neutron_signature(layer),
             Instrument::IrRadiometer => radiometer_signature(layer),
             Instrument::GammaRaySpectrometer => gamma_signature(layer),
+            Instrument::Radar => radar_signature(layer),
         }
     }
 
@@ -127,6 +133,12 @@ impl Instrument {
                 let gain = (-air.mass_g_cm2 * airmass / FADE_G_CM2).exp();
                 vec![AirEffect { offset: 0.0, gain }; 3]
             }
+
+            // unbothered, in my lane
+            Instrument::Radar => vec![AirEffect {
+                offset: 0.0,
+                gain: 1.0,
+            }],
         }
     }
 
@@ -169,6 +181,7 @@ impl Instrument {
             Instrument::NeutronSpectrometer => 0.02,
             Instrument::IrRadiometer => 0.03,
             Instrument::GammaRaySpectrometer => 1.0,
+            Instrument::Radar => 0.01,
         }
     }
 }
@@ -484,7 +497,8 @@ fn tile_shade(
         // thermal intertia from 1e1 to 1e4
         Instrument::IrRadiometer => scaled(0, 1.0, 4.0),
         // iron, from none to 20 wt%
-        Instrument::GammaRaySpectrometer => scaled(2, 1.0, 4.0),
+        Instrument::GammaRaySpectrometer => scaled(2, 0.0, 20.0),
+        Instrument::Radar => scaled(0, 0.0, 3.0),
     }
 }
 
@@ -674,6 +688,22 @@ fn gamma_signature(layer: &GeomeRecipe) -> Vec<Band> {
             sigma: SPREAD * mean + FLOOR,
         })
         .into()
+}
+
+/// Get the the radio reflectivity of the band
+fn radar_signature(layer: &GeomeRecipe) -> Vec<Band> {
+    const SPREAD: f64 = 0.1;
+    const FLOOR: f64 = 0.005;
+
+    let mean = layer.bulk().dielectric.map_or(1.0, |dielectric| {
+        let index = dielectric.permittivity.sqrt();
+        // fresnel reflectivity
+        ((index - 1.0) / (index + 1.0)).powi(2)
+    });
+    vec![Band {
+        mean,
+        sigma: SPREAD * mean + FLOOR,
+    }]
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1285,5 +1315,34 @@ mod tests {
         let mars = AirColumn::of(&rocky(206.0, 210.0, 0.006), 3.72);
         assert!(GAMMA.through_air(&earth, 1.0)[0].gain < 1e-20);
         assert!((0.3..0.6).contains(&GAMMA.through_air(&mars, 1.0)[0].gain));
+    }
+
+    const RADAR: Instrument = Instrument::Radar;
+
+    #[test]
+    fn radar_reads_ilmenite_rich_mare_brighter_than_basalt_and_dust_dimmer_than_bare_rock() {
+        let reflectivity =
+            |surface, crust| RADAR.signature(&stack(surface, crust, MantleGeome::Rock))[0].mean;
+        let bare_mare = reflectivity(None, CrustGeome::Mafic);
+        assert!(bare_mare > 1.15 * reflectivity(None, CrustGeome::Basaltic));
+        assert!(reflectivity(Some(SurfaceGeome::Regolith), CrustGeome::Mafic) < 0.6 * bare_mare);
+    }
+
+    #[test]
+    fn ice_reflects_about_eight_percent_of_radar_and_metal_all_of_it() {
+        // ice with a permittivity of 3.15 reflects 7.9% (Fresnel)
+        let ice = RADAR.signature(&stack(None, CrustGeome::Ice, MantleGeome::Rock))[0].mean;
+        assert!((0.06..0.09).contains(&ice));
+        assert_eq!(radar_signature(&MantleGeome::Iron.recipe())[0].mean, 1.0);
+    }
+
+    #[test]
+    fn radar_sees_through_the_air_and_clouds_of_venus() {
+        let venus = AirColumn::of(&rocky(300.0, 737.0, 92.0), 8.87);
+        let clear = AirEffect {
+            offset: 0.0,
+            gain: 1.0,
+        };
+        assert_eq!(RADAR.through_air(&venus, 1.0), vec![clear]);
     }
 }

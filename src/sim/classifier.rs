@@ -971,4 +971,25 @@ mod tests {
         assert!(ir_only < 0.9);
         assert!(mafic(&observations) > 0.99);
     }
+
+    #[test]
+    fn radar_alone_picks_out_ilmenite_rich_mare_crust() {
+        let radar = Instrument::Radar;
+        let bare_mare = GeomeStack {
+            surface: None,
+            crust: CrustGeome::Mafic,
+            mantle: MantleGeome::Rock,
+        };
+        let echo: Vec<f64> = radar
+            .signature(&bare_mare)
+            .iter()
+            .map(|band| band.mean)
+            .collect();
+        let mut observations = Observations::new(1);
+        observations.add(radar, 0, &echo, 10.0 * PASS, 1.0);
+        let mafic = share(&posterior(&observations, 0, &clear()), |stack| {
+            stack.crust == CrustGeome::Mafic
+        });
+        assert!(mafic > 0.75);
+    }
 }
