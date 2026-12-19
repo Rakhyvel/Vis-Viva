@@ -5,7 +5,7 @@ desc = 'A tiny disposable probe. Carries sensors and not much else. Use it to sc
 dry_mass_kg = 159.0
 energy_kwh = 1800.0
 inputs = { metal = 2 }
-ports = 7
+ports = 8
 ports_required = 1
 isp = 45000.0
 
@@ -25,6 +25,14 @@ kind = "sensor"
 instrument = "neutron_spectrometer"
 power_watts = 5.0
 fov_deg = 90.0
+cadence_s = 60.0
+
+# Reads the heat that the ground glows with, day and night, like Diviner on the Lunar Reconnaissance Orbiter
+[[parts.modules]]
+kind = "sensor"
+instrument = "ir_radiometer"
+power_watts = 10.0
+fov_deg = 10.0
 cadence_s = 60.0
 
 

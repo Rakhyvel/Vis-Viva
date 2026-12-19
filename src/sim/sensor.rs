@@ -18,7 +18,7 @@ use crate::{
         geomes::{GeomeStack, TrueGeomes},
         hierarchy::ParentBody,
         minerals::{Element, GeomeRecipe, Mineral},
-        optics::{AirColumn, Infrared},
+        optics::AirColumn,
         photometry::{normal_albedo, radiance_factor, Geometry},
         resources::power_factor,
         world_position::WorldPosition,
@@ -31,15 +31,21 @@ use crate::{
 pub enum Instrument {
     IrSpectrometer,
     NeutronSpectrometer,
+    IrRadiometer,
 }
 
 impl Instrument {
-    pub const ALL: [Instrument; 2] = [Instrument::IrSpectrometer, Instrument::NeutronSpectrometer];
+    pub const ALL: [Instrument; 3] = [
+        Instrument::IrSpectrometer,
+        Instrument::NeutronSpectrometer,
+        Instrument::IrRadiometer,
+    ];
 
     pub fn name(&self) -> &'static str {
         match self {
             Instrument::IrSpectrometer => "IR spectrometer",
             Instrument::NeutronSpectrometer => "Neutron spectrometer",
+            Instrument::IrRadiometer => "IR radiometer",
         }
     }
 
@@ -48,6 +54,7 @@ impl Instrument {
         match self {
             Instrument::IrSpectrometer => 1e-5,
             Instrument::NeutronSpectrometer => 0.5,
+            Instrument::IrRadiometer => 0.05,
         }
     }
 
@@ -55,7 +62,7 @@ impl Instrument {
         match self {
             Instrument::IrSpectrometer => true,
 
-            Instrument::NeutronSpectrometer => false,
+            Instrument::NeutronSpectrometer | Instrument::IrRadiometer => false,
         }
     }
 
@@ -63,29 +70,47 @@ impl Instrument {
         match self {
             Instrument::IrSpectrometer => ir_signature(layer),
             Instrument::NeutronSpectrometer => neutron_signature(layer),
+            Instrument::IrRadiometer => radiometer_signature(layer),
         }
     }
 
     pub fn through_air(&self, air: &AirColumn, airmass: f64) -> Vec<AirEffect> {
         match self {
-            Instrument::IrSpectrometer => {
-                // the reading over ground with no bands, and over ground whose bands soak up all the light
-                let none = air.infrared.through(&[0.0; 3], airmass);
-                let all = air.infrared.through(&[1.0; 3], airmass);
-                none.iter()
-                    .zip(all)
-                    .map(|(&offset, top)| AirEffect {
-                        offset,
-                        gain: top - offset,
-                    })
-                    .collect()
-            }
+            Instrument::IrSpectrometer => air
+                .infrared
+                .gas
+                .iter()
+                .zip(air.infrared.haze)
+                .map(|(gas, haze)| {
+                    // how much light off the ground that the haze lets through
+                    let ground = (-haze * airmass).exp();
+                    // how much light the gas leaves
+                    let kept = (-gas * airmass).exp();
+                    // the gas soaks up its own band
+                    AirEffect {
+                        offset: ground * (1.0 - kept),
+                        gain: ground * kept,
+                    }
+                })
+                .collect(),
+
             Instrument::NeutronSpectrometer => {
-                // fast neutrons fade over about 140 g/cm^2 of air, as cosmic-ray neutrons do in the air of Earth (Desilets and Zreda 2003
-                const FADE_G_CM2: f64 = 14.0;
+                // fast neutrons fade over about 140 g/cm^2 of air, as cosmic-ray neutrons do in the air of Earth (Desilets and Zreda 2003)
+                const FADE_G_CM2: f64 = 140.0;
                 vec![AirEffect {
                     offset: 0.0,
                     gain: (-air.mass_g_cm2 * airmass / FADE_G_CM2).exp(),
+                }]
+            }
+
+            Instrument::IrRadiometer => {
+                // a thick sky shows no day/night temp swings (like venus)
+                const OPAQUE: f64 = 4.0;
+                // the haze at 3 um, the band clsoest to the 10 um that warm ground glows at
+                let gain = (-air.infrared.haze[2] * airmass).exp();
+                vec![AirEffect {
+                    offset: (1.0 - gain) * OPAQUE,
+                    gain,
                 }]
             }
         }
@@ -127,7 +152,8 @@ impl Instrument {
     pub fn noise(&self) -> f64 {
         match self {
             Instrument::IrSpectrometer => 0.01,
-            Instrument::NeutronSpectrometer => 0.5,
+            Instrument::NeutronSpectrometer => 0.02,
+            Instrument::IrRadiometer => 0.03,
         }
     }
 }
@@ -372,10 +398,16 @@ pub fn sensor_pixels(
 }
 
 /// Get how bright each pixel looks to the sensor, or None if outside the FOV
-pub fn pixel_brightness(world: &World, body: Entity, pixels: &[Pixel]) -> Vec<Option<f64>> {
+pub fn pixel_shades(
+    world: &World,
+    body: Entity,
+    instrument: Instrument,
+    pixels: &[Pixel],
+) -> Vec<Option<f64>> {
     let geomes = world
         .get::<&TrueGeomes>(body)
         .expect("every body has TrueGeomes");
+    let air = air_of(world, body);
     pixels
         .iter()
         .map(|pixel| match *pixel {
@@ -384,17 +416,64 @@ pub fn pixel_brightness(world: &World, body: Entity, pixels: &[Pixel]) -> Vec<Op
             Pixel::Body {
                 tile: Some(tile),
                 geometry,
-            } => Some(radiance_factor(
-                geomes.0[tile as usize].single_scattering_albedo(),
-                geometry,
-            )),
+            } => {
+                let stack = &geomes.0[tile as usize];
+                Some(tile_shade(instrument, body, tile, stack, geometry, air))
+            }
             // A body with no tiles has no grains to scatter, just do lambert
             Pixel::Body {
                 tile: None,
                 geometry,
-            } => Some(geometry.cos_incidence.max(0.0)),
+            } => Some(if instrument.needs_sunlight() {
+                light_shade(geometry.cos_incidence.max(0.0))
+            } else {
+                0.0
+            }),
         })
         .collect()
+}
+
+fn tile_shade(
+    instrument: Instrument,
+    body: Entity,
+    tile: u32,
+    stack: &GeomeStack,
+    geometry: Geometry,
+    air: AirColumn,
+) -> f64 {
+    // the reading of the first band, scaled from `low` to `high`
+    let scaled = |low: f64, high: f64| {
+        let path = AirPath {
+            air,
+            airmass: airmass(instrument.needs_sunlight(), geometry),
+        };
+        let exact = f64::INFINITY; // infinite weight so no noise on the sensor
+        let value = reading(
+            instrument,
+            body,
+            tile,
+            stack,
+            exact,
+            path,
+            &mut rand::thread_rng(),
+        )[0];
+        ((value - low) / (high - low)).clamp(0.0, 1.0)
+    };
+
+    match instrument {
+        Instrument::IrSpectrometer => {
+            light_shade(radiance_factor(stack.single_scattering_albedo(), geometry))
+        }
+        // from no neutrons to every neutron that dry ground sends
+        Instrument::NeutronSpectrometer => scaled(0.0, 1.0),
+        // thermal intertia from 1e1 to 1e4
+        Instrument::IrRadiometer => scaled(1.0, 4.0),
+    }
+}
+
+fn light_shade(light: f64) -> f64 {
+    const WHITE: f64 = 0.8;
+    (light / WHITE).min(1.0).cbrt()
 }
 
 /// Adds the samples that each sensor that is on takes after `from` and until `to` to the observations of its body
@@ -551,6 +630,15 @@ fn neutron_signature(layer: &GeomeRecipe) -> Vec<Band> {
     vec![Band {
         mean,
         sigma: SPREAD * mean + FLOOR,
+    }]
+}
+
+/// Get the log10 of the thermal interia of the layer
+fn radiometer_signature(layer: &GeomeRecipe) -> Vec<Band> {
+    const SPREAD: f64 = 0.05;
+    vec![Band {
+        mean: layer.thermal_inertia().log10(),
+        sigma: SPREAD,
     }]
 }
 
@@ -972,8 +1060,8 @@ mod tests {
         ];
         let w = stack(None, CrustGeome::Mafic, MantleGeome::Rock).single_scattering_albedo();
         assert_eq!(
-            pixel_brightness(&world, body, &pixels),
-            vec![None, Some(0.0), Some(normal_albedo(w))]
+            pixel_shades(&world, body, IR, &pixels),
+            vec![None, Some(0.0), Some(light_shade(normal_albedo(w)))]
         );
     }
 
@@ -1078,5 +1166,71 @@ mod tests {
             .unwrap()
             .iter()
             .any(|tile| tile.weight > 0.0));
+    }
+
+    const RADIOMETER: Instrument = Instrument::IrRadiometer;
+
+    #[test]
+    fn the_radiometer_tells_dust_from_blocky_ejecta_from_bedrock() {
+        let inertia = |surface| {
+            let reading =
+                RADIOMETER.signature(&stack(surface, CrustGeome::Mafic, MantleGeome::Rock));
+            10f64.powf(reading[0].mean)
+        };
+        // about 50 for lunar regolith (Hayne et al. 2017), and over 1200 for bedrock on Mars (Edwards et al. 2009)
+        assert!((30.0..80.0).contains(&inertia(Some(SurfaceGeome::Regolith))));
+        assert!((300.0..1200.0).contains(&inertia(Some(SurfaceGeome::ImpactEjecta))));
+        assert!(inertia(None) > 1200.0);
+    }
+
+    #[test]
+    fn a_cloud_deck_hides_the_swing_between_day_and_night() {
+        let venus = AirColumn::of(&rocky(300.0, 737.0, 92.0), 8.87);
+        let effect = RADIOMETER.through_air(&venus, 1.0)[0];
+        assert_eq!(effect.gain, 0.0);
+        assert_eq!(effect.offset, 4.0);
+    }
+
+    #[test]
+    fn the_neutron_scope_shows_ice_dark_and_the_night_side_as_well_as_the_day() {
+        let shade = |crust, cos_incidence| {
+            let geometry = Geometry {
+                cos_incidence,
+                ..Geometry::OVERHEAD
+            };
+            let ground = stack(None, crust, MantleGeome::Rock);
+            tile_shade(
+                NEUTRONS,
+                Entity::DANGLING,
+                0,
+                &ground,
+                geometry,
+                AirColumn::CLEAR,
+            )
+        };
+        assert!(shade(CrustGeome::Ice, 1.0) < 0.2);
+        assert!(shade(CrustGeome::Basaltic, 1.0) > 0.8);
+        assert_eq!(
+            shade(CrustGeome::Basaltic, -1.0),
+            shade(CrustGeome::Basaltic, 1.0)
+        );
+    }
+
+    #[test]
+    fn the_radiometer_scope_shows_dust_darker_than_bedrock() {
+        let shade = |surface| {
+            let ground = stack(surface, CrustGeome::Mafic, MantleGeome::Rock);
+            let clear = AirColumn::CLEAR;
+            tile_shade(
+                RADIOMETER,
+                Entity::DANGLING,
+                0,
+                &ground,
+                Geometry::OVERHEAD,
+                clear,
+            )
+        };
+        assert!(shade(Some(SurfaceGeome::Regolith)) < 0.3);
+        assert!(shade(None) > 0.7);
     }
 }

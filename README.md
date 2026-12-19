@@ -191,7 +191,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
         | Radar | dielectric, roughness, layering | crust and mantle | buried ice, layer depth | ambiguous on purpose! |
         | Gravimeter | density | mantle | subsurface oceans, differentiation | later |
     - [ ] IR radiometer
-    - [ ] neutron spectrometer
+    - [x] neutron spectrometer
     - [ ] radar
     - [ ] gravimeter
     - [ ] gamma ray spectrometer
@@ -344,6 +344,7 @@ A real-time-with-pauses, event-driven space colony sandbox survival strategy gam
   - [ ] cinematic mode (F1) where the orbit lines disappear
   - [ ] camera in a rotating parent-body-selected reference frame
   - [ ] spherical planets with textures and normal maps from geomes, keep tiles as projected icosphere
+  - [ ] volcanoes, mountains, LiDAR sensor to reveal these, extra cool rare minerals
   - [ ] render icon of the body in the panel
   - [ ] what a sensor actually sees in the card! rendered on GPU
   - [ ] use the HYG star database csv instead of generating random stars

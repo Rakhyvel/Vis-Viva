@@ -80,6 +80,7 @@ impl SurfaceGeome {
                 grain_size_um: 100.0,
                 weathering: 0.0,
                 thickness_m: 0.1,
+                clast_size_m: Some(100e-6),
             },
             // Lunar regolith from Carrier et al. (1991)
             SurfaceGeome::Regolith => GeomeRecipe {
@@ -88,6 +89,7 @@ impl SurfaceGeome {
                 grain_size_um: 70.0,
                 weathering: 1.0,
                 thickness_m: 5.0,
+                clast_size_m: Some(70e-6),
             },
             SurfaceGeome::ImpactEjecta => GeomeRecipe {
                 minerals: crust.recipe().minerals,
@@ -95,6 +97,7 @@ impl SurfaceGeome {
                 grain_size_um: crust.recipe().grain_size_um,
                 weathering: 0.0,
                 thickness_m: 10.0,
+                clast_size_m: Some(0.1), // (Bandfield et al. 2011)
             },
         }
     }
@@ -109,6 +112,7 @@ impl CrustGeome {
             grain_size_um: 500.0,
             weathering: 0.0,
             thickness_m,
+            clast_size_m: None,
         };
 
         match self {
@@ -119,6 +123,7 @@ impl CrustGeome {
                 grain_size_um: 1000.0,
                 weathering: 0.0,
                 thickness_m: 2e4,
+                clast_size_m: None,
             },
             // High-titanium mare basalt, as brought back by Apollo 11 and 17, in flows about 1 km deep
             CrustGeome::Mafic => rock(
@@ -172,6 +177,7 @@ impl MantleGeome {
             grain_size_um,
             weathering: 0.0,
             thickness_m: f64::INFINITY,
+            clast_size_m: None,
         };
         match self {
             // Pyrolite, with crystals a few mm across

@@ -133,6 +133,8 @@ pub struct MineralProperties {
     pub magnetic: Magnetic,
     /// how well heat flows through a solid grain, in W/m/K, at about 0 C
     pub thermal_conductivity: f64,
+    /// how much heat warms each kg of the mineral by 1 K, in J/kg/K, at about 0 C
+    pub specific_heat: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -182,6 +184,7 @@ impl Mineral {
     /// Susceptibilities are from Hunt, Moskowitz and Banerjee (1995)
     /// Thermal conductivities are from Horai (1971) and Clauser and Huenges (1995).
     /// Electrical conductivities are at room temp and only to an order of magnitude
+    /// /// Specific heats are from Robie and Hemingway (1995)
     pub fn properties(self) -> MineralProperties {
         use Element::*;
         match self {
@@ -207,6 +210,7 @@ impl Mineral {
                     conductivity: 1e-10,
                 },
                 thermal_conductivity: 5.1,
+                specific_heat: 830.0,
             },
             Mineral::Orthopyroxene => MineralProperties {
                 density: 3.35,
@@ -230,6 +234,7 @@ impl Mineral {
                     conductivity: 1e-10,
                 },
                 thermal_conductivity: 4.3,
+                specific_heat: 790.0,
             },
             Mineral::Augite => MineralProperties {
                 density: 3.40,
@@ -254,6 +259,7 @@ impl Mineral {
                     conductivity: 1e-10,
                 },
                 thermal_conductivity: 4.0,
+                specific_heat: 750.0,
             },
             Mineral::Plagioclase => MineralProperties {
                 density: 2.75,
@@ -278,6 +284,7 @@ impl Mineral {
                     conductivity: 1e-12,
                 },
                 thermal_conductivity: 1.7,
+                specific_heat: 760.0,
             },
             Mineral::Orthoclase => MineralProperties {
                 density: 2.56,
@@ -300,6 +307,7 @@ impl Mineral {
                     conductivity: 1e-12,
                 },
                 thermal_conductivity: 2.3,
+                specific_heat: 730.0,
             },
             Mineral::Quartz => MineralProperties {
                 density: 2.65,
@@ -317,6 +325,7 @@ impl Mineral {
                     conductivity: 1e-12,
                 },
                 thermal_conductivity: 7.7,
+                specific_heat: 740.0,
             },
             Mineral::Ilmenite => MineralProperties {
                 density: 4.72,
@@ -336,6 +345,7 @@ impl Mineral {
                     conductivity: 1.0,
                 },
                 thermal_conductivity: 2.4,
+                specific_heat: 660.0,
             },
             Mineral::Hematite => MineralProperties {
                 density: 5.26,
@@ -354,6 +364,7 @@ impl Mineral {
                     conductivity: 1e-2,
                 },
                 thermal_conductivity: 11.3,
+                specific_heat: 650.0,
             },
             Mineral::Magnetite => MineralProperties {
                 density: 5.18,
@@ -369,6 +380,7 @@ impl Mineral {
                     conductivity: 2e4,
                 },
                 thermal_conductivity: 5.1,
+                specific_heat: 650.0,
             },
             Mineral::Smectite => MineralProperties {
                 density: 2.35,
@@ -394,6 +406,7 @@ impl Mineral {
                     conductivity: 1e-4,
                 },
                 thermal_conductivity: 1.9,
+                specific_heat: 800.0,
             },
             Mineral::WaterIce => MineralProperties {
                 // at 0 C, and about 0.93 near 100 K
@@ -413,6 +426,7 @@ impl Mineral {
                 },
                 // at 0 C, and it rises in the cold, as about 567 / T, to 5.7 near 100 K
                 thermal_conductivity: 2.2,
+                specific_heat: 2050.0,
             },
             Mineral::Brine => MineralProperties {
                 density: 1.025,
@@ -438,6 +452,7 @@ impl Mineral {
                     conductivity: 3.0,
                 },
                 thermal_conductivity: 0.56,
+                specific_heat: 3900.0,
             },
             Mineral::IronNickel => MineralProperties {
                 density: 7.9,
@@ -453,6 +468,7 @@ impl Mineral {
                     conductivity: 1e7,
                 },
                 thermal_conductivity: 30.0,
+                specific_heat: 450.0,
             },
         }
     }
@@ -466,6 +482,8 @@ pub struct GeomeRecipe {
     /// Percent of the volume of the layer that is empty space between the grains
     pub porosity: f64,
     pub grain_size_um: f64,
+    /// how big loose pieces of the layer are, in m, or None for solid rock
+    pub clast_size_m: Option<f64>,
     /// 0 for fresh, 1 for mature
     pub weathering: f64,
     /// How deep the layer goes, in meters
@@ -480,6 +498,7 @@ pub struct Bulk {
     pub dielectric: Option<Dielectric>,
     pub magnetic: Magnetic,
     pub thermal_conductivity: f64,
+    pub specific_heat: f64,
 }
 
 impl GeomeRecipe {
@@ -533,7 +552,35 @@ impl GeomeRecipe {
             thermal_conductivity: geometric_mean(&volumes, |min_prop| {
                 min_prop.thermal_conductivity
             }),
+            specific_heat: minerals
+                .iter()
+                .map(|(min_prop, share)| share * min_prop.specific_heat)
+                .sum(),
         }
+    }
+
+    /// how well heat flows through the whole layer, with its pores, in W/m/K
+    pub fn conductivity(&self) -> f64 {
+        // the share of the solid conductivity that crosses the contacts of loose pieces
+        const CONTACT: f64 = 5e-4;
+        // the temp in K that the light between the pieces radiates
+        const RADIATING_K: f64 = 250.0;
+        const STEFAN_BOLTZMAN: f64 = 5.670e-8;
+
+        let solid = self.bulk().thermal_conductivity;
+        let p = self.porosity;
+        match self.clast_size_m {
+            None => solid * 2.0 * (1.0 - p) / (2.0 + p),
+            Some(size) => {
+                let light = 8.0 * STEFAN_BOLTZMAN * RADIATING_K.powi(3) * size * p / (1.0 - p);
+                solid * CONTACT + light
+            }
+        }
+    }
+
+    pub fn thermal_inertia(&self) -> f64 {
+        let bulk = self.bulk();
+        (self.conductivity() * bulk.density * 1000.0 * bulk.specific_heat).sqrt()
     }
 
     /// Get the dielectric properties of the minerals, or None if they're metallic enough
@@ -755,6 +802,7 @@ mod tests {
             grain_size_um: LIBRARY_GRAIN_UM,
             weathering: 0.0,
             thickness_m: 1.0,
+            clast_size_m: None,
         }
     }
 
@@ -863,5 +911,22 @@ mod tests {
     #[should_panic(expected = "adds up to 1")]
     fn a_recipe_whose_shares_do_not_add_up_to_one_is_a_bug() {
         solid(&[(Mineral::Quartz, 0.5)], 0.0).bulk();
+    }
+
+    #[test]
+    fn solid_rock_holds_heat_like_rock_and_loose_dust_a_fortieth_as_well() {
+        let rock = solid(&[(Mineral::Plagioclase, 1.0)], 0.05);
+        let dust = GeomeRecipe {
+            porosity: 0.5,
+            clast_size_m: Some(70e-6),
+            ..rock
+        };
+        assert!(rock.thermal_inertia() > 40.0 * dust.thermal_inertia());
+    }
+
+    #[test]
+    fn the_heat_of_a_mix_adds_up_by_mass() {
+        let bulk = solid(&[(Mineral::WaterIce, 0.5), (Mineral::Quartz, 0.5)], 0.0).bulk();
+        assert!((bulk.specific_heat - (2050.0 + 740.0) / 2.0).abs() < 1e-9);
     }
 }

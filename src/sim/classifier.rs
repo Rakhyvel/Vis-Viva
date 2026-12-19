@@ -923,4 +923,27 @@ mod tests {
         let [_, crust, _] = knowledge(&observations);
         assert!(chance(chances_of(&crust), Geome::Crust(CrustGeome::Ice)) > 0.99);
     }
+
+    #[test]
+    fn heat_tells_fresh_ejecta_from_bare_crust() {
+        let ejecta = GeomeStack {
+            surface: Some(SurfaceGeome::ImpactEjecta),
+            crust: CrustGeome::Mafic,
+            mantle: MantleGeome::Rock,
+        };
+        let mut observations = fresh_mare(10.0);
+        let radiometer = Instrument::IrRadiometer;
+        let swing: Vec<f64> = radiometer
+            .signature(&ejecta)
+            .iter()
+            .map(|band| band.mean)
+            .collect();
+        observations.add(radiometer, 0, &swing, 10.0 * PASS, 1.0);
+        let [surface, _, _] = knowledge(&observations);
+        let ejecta_chance = chance(
+            chances_of(&surface),
+            Geome::Surface(Some(SurfaceGeome::ImpactEjecta)),
+        );
+        assert!(ejecta_chance > 0.99);
+    }
 }

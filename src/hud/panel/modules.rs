@@ -33,7 +33,7 @@ use crate::{
             power_factor, resource_store_amount, station_net_watts, station_r_au,
             station_resource_amount_flow, Electrolyzer, Miner, Resource, ResourceStore, SolarPanel,
         },
-        sensor::{pixel_brightness, sensor_pixels, tiles_seen, Pixel, Sensor},
+        sensor::{pixel_shades, sensor_pixels, tiles_seen, Pixel, Sensor},
     },
 };
 
@@ -583,7 +583,7 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
         .expect("modules dock to a host")
         .host;
     let switch = Switch::new();
-    let brightness = Rc::new(RefCell::new(vec![]));
+    let shades = Rc::new(RefCell::new(vec![]));
     let coverage = Rc::new(RefCell::new(String::new()));
 
     let mut out = Section::default();
@@ -595,7 +595,7 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
         },
         ctx,
     ));
-    out.push(SensorView::new(brightness.clone(), VIEW_PIXELS, 128.0));
+    out.push(SensorView::new(shades.clone(), VIEW_PIXELS, 128.0));
     out.push(stat_row(
         "Tiles seen",
         coverage.clone(),
@@ -637,8 +637,8 @@ fn sensor_section(ctx: &PanelCtx, module: Entity) -> Section {
                     _ => "-".into(),
                 },
             );
-            *brightness.borrow_mut() = view
-                .map(|(body, pixels)| pixel_brightness(world, body, &pixels))
+            *shades.borrow_mut() = view
+                .map(|(body, pixels)| pixel_shades(world, body, sensor.instrument, &pixels))
                 .unwrap_or_default();
         }));
 
