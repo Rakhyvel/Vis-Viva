@@ -17,8 +17,8 @@ use crate::{
         docking::{dock_root, Docking},
         geomes::{GeomeStack, TrueGeomes},
         hierarchy::ParentBody,
-        minerals::GeomeRecipe,
-        optics::Infrared,
+        minerals::{Element, GeomeRecipe, Mineral},
+        optics::{AirColumn, Infrared},
         photometry::{normal_albedo, radiance_factor, Geometry},
         resources::power_factor,
         world_position::WorldPosition,
@@ -30,14 +30,16 @@ use crate::{
 #[serde(rename_all = "snake_case")]
 pub enum Instrument {
     IrSpectrometer,
+    NeutronSpectrometer,
 }
 
 impl Instrument {
-    pub const ALL: [Instrument; 1] = [Instrument::IrSpectrometer];
+    pub const ALL: [Instrument; 2] = [Instrument::IrSpectrometer, Instrument::NeutronSpectrometer];
 
     pub fn name(&self) -> &'static str {
         match self {
             Instrument::IrSpectrometer => "IR spectrometer",
+            Instrument::NeutronSpectrometer => "Neutron spectrometer",
         }
     }
 
@@ -45,27 +47,31 @@ impl Instrument {
     pub fn depth_m(&self) -> f64 {
         match self {
             Instrument::IrSpectrometer => 1e-5,
+            Instrument::NeutronSpectrometer => 0.5,
         }
     }
 
     pub fn needs_sunlight(&self) -> bool {
         match self {
             Instrument::IrSpectrometer => true,
+
+            Instrument::NeutronSpectrometer => false,
         }
     }
 
     pub fn layer_signature(&self, layer: &GeomeRecipe) -> Vec<Band> {
         match self {
             Instrument::IrSpectrometer => ir_signature(layer),
+            Instrument::NeutronSpectrometer => neutron_signature(layer),
         }
     }
 
-    pub fn through_air(&self, air: &Infrared, airmass: f64) -> Vec<AirEffect> {
+    pub fn through_air(&self, air: &AirColumn, airmass: f64) -> Vec<AirEffect> {
         match self {
             Instrument::IrSpectrometer => {
                 // the reading over ground with no bands, and over ground whose bands soak up all the light
-                let none = air.through(&[0.0; 3], airmass);
-                let all = air.through(&[1.0; 3], airmass);
+                let none = air.infrared.through(&[0.0; 3], airmass);
+                let all = air.infrared.through(&[1.0; 3], airmass);
                 none.iter()
                     .zip(all)
                     .map(|(&offset, top)| AirEffect {
@@ -73,6 +79,14 @@ impl Instrument {
                         gain: top - offset,
                     })
                     .collect()
+            }
+            Instrument::NeutronSpectrometer => {
+                // fast neutrons fade over about 140 g/cm^2 of air, as cosmic-ray neutrons do in the air of Earth (Desilets and Zreda 2003
+                const FADE_G_CM2: f64 = 14.0;
+                vec![AirEffect {
+                    offset: 0.0,
+                    gain: (-air.mass_g_cm2 * airmass / FADE_G_CM2).exp(),
+                }]
             }
         }
     }
@@ -113,6 +127,7 @@ impl Instrument {
     pub fn noise(&self) -> f64 {
         match self {
             Instrument::IrSpectrometer => 0.01,
+            Instrument::NeutronSpectrometer => 0.5,
         }
     }
 }
@@ -520,9 +535,28 @@ fn ir_signature(layer: &GeomeRecipe) -> Vec<Band> {
         .into()
 }
 
+/// How many epithermal neutrons escape `layer`, relative to how many would escape from dry ground
+fn neutron_signature(layer: &GeomeRecipe) -> Vec<Band> {
+    // the water-equivalent hydrogen content at which the predicted epithermal neutron count falls to half its dry-ground value
+    // (Feldman et al. 2004)
+    const W_HALF: f64 = 0.14;
+    // how much tiles might differ their geome, as a part of the count
+    const SPREAD: f64 = 0.03;
+    // the smallest standard deviation between tiles
+    const FLOOR: f64 = 0.01;
+
+    let water = Mineral::WaterIce.properties().elements.share(Element::H);
+    let w = layer.bulk().elements.share(Element::H) / water;
+    let mean = 1.0 / (1.0 + w / W_HALF);
+    vec![Band {
+        mean,
+        sigma: SPREAD * mean + FLOOR,
+    }]
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct AirPath {
-    pub air: Infrared,
+    pub air: AirColumn,
     pub airmass: f64,
 }
 
@@ -537,15 +571,15 @@ pub fn airmass(needs_sunlight: bool, geometry: Geometry) -> f64 {
     }
 }
 
-fn air_of(world: &World, body: Entity) -> Infrared {
+fn air_of(world: &World, body: Entity) -> AirColumn {
     let Ok(air) = world.get::<&Atmosphere>(body) else {
-        return Infrared::CLEAR;
+        return AirColumn::CLEAR;
     };
     let gravity = world
         .get::<&Body>(body)
         .expect("only bodies have air")
         .surface_gravity();
-    Infrared::of(&air, gravity)
+    AirColumn::of(&air, gravity)
 }
 
 /// One reading of `instrument` from `tile` of `body`, from a smaple that gives the tile `weight`
@@ -595,6 +629,7 @@ mod tests {
         astro::units::EARTH_RADII_PER_AU,
         render::icosphere::generate,
         sim::{
+            atmosphere::rocky,
             bodies::Category,
             geomes::{CrustGeome, MantleGeome, SurfaceGeome},
             resources::test_world::{host, panel},
@@ -736,7 +771,7 @@ mod tests {
             MantleGeome::Rock,
         );
         let clear = AirPath {
-            air: Infrared::CLEAR,
+            air: AirColumn::CLEAR,
             airmass: 2.0,
         };
         reading(IR, Entity::DANGLING, tile, &fresh_mare, weight, clear, rng)
@@ -993,11 +1028,55 @@ mod tests {
 
     #[test]
     fn clear_air_lets_the_ground_through_as_it_is() {
-        let effects = IR.through_air(&Infrared::CLEAR, 2.0);
+        let effects = IR.through_air(&AirColumn::CLEAR, 2.0);
         assert!(effects.iter().all(|e| *e
             == AirEffect {
                 offset: 0.0,
                 gain: 1.0
             }));
+    }
+
+    const NEUTRONS: Instrument = Instrument::NeutronSpectrometer;
+
+    #[test]
+    fn dry_ground_reads_every_neutron_and_ice_about_an_eighth() {
+        let dry = stack(None, CrustGeome::Basaltic, MantleGeome::Rock);
+        let ice = stack(None, CrustGeome::Ice, MantleGeome::Rock);
+        assert_eq!(NEUTRONS.signature(&dry)[0].mean, 1.0);
+        assert!((0.1..0.15).contains(&NEUTRONS.signature(&ice)[0].mean));
+    }
+
+    #[test]
+    fn neutrons_see_the_ice_crust_under_frost_that_hides_it_from_the_ir_spectrometer() {
+        let frost = Some(SurfaceGeome::WaterIce);
+        let on_ice = stack(frost, CrustGeome::Ice, MantleGeome::Rock);
+        let on_rock = stack(frost, CrustGeome::Basaltic, MantleGeome::Rock);
+        assert_eq!(IR.signature(&on_ice), IR.signature(&on_rock));
+        let neutrons = |s| NEUTRONS.signature(&s)[0].mean;
+        assert!(neutrons(on_ice) < 0.5 * neutrons(on_rock));
+    }
+
+    #[test]
+    fn the_air_of_earth_stops_neutrons_but_the_air_of_mars_lets_most_through() {
+        let earth = AirColumn::of(&rocky(255.0, 288.0, 1.013), 9.81);
+        let mars = AirColumn::of(&rocky(206.0, 210.0, 0.006), 3.72);
+        assert!(NEUTRONS.through_air(&earth, 1.0)[0].gain < 1e-3);
+        assert!(NEUTRONS.through_air(&mars, 1.0)[0].gain > 0.85);
+    }
+
+    #[test]
+    fn a_neutron_spectrometer_reads_the_night_side() {
+        let (mut world, _, body) = orbiting(0.0);
+        world.get::<&mut WorldPosition>(body).unwrap().pos = vec3(EARTH_RADII_PER_AU, 0.0, 0.0);
+        for (_, sensor) in world.query_mut::<&mut Sensor>() {
+            sensor.instrument = NEUTRONS;
+        }
+        ten_cadences(&world);
+        let observations = world.get::<&Observations>(body).unwrap();
+        assert!(observations
+            .of(NEUTRONS)
+            .unwrap()
+            .iter()
+            .any(|tile| tile.weight > 0.0));
     }
 }

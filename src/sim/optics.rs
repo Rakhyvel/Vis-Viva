@@ -186,6 +186,29 @@ fn column(air: &Atmosphere, gravity: f64) -> f64 {
     column_mass / (air.molar_mass() / 1000.0 / AVOGADRO)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AirColumn {
+    pub infrared: Infrared,
+    /// how much air sits on each cm^2 of ground, in grams
+    pub mass_g_cm2: f64,
+}
+
+impl AirColumn {
+    pub const CLEAR: AirColumn = AirColumn {
+        infrared: Infrared::CLEAR,
+        mass_g_cm2: 0.0,
+    };
+
+    pub fn of(air: &Atmosphere, gravity: f64) -> Self {
+        // the weight of the air on each m^2 is its pressure, which gives kg/m^2, and 10 kg/m^2 is 1 g/cm^2
+        let kg_m2 = air.pressure * PASCALS_PER_BAR / gravity;
+        AirColumn {
+            infrared: Infrared::of(air, gravity),
+            mass_g_cm2: kg_m2 / 10.0,
+        }
+    }
+}
+
 /// What air does to IR readings, in its bands of `BANDS_UM`
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Infrared {
@@ -401,5 +424,13 @@ mod tests {
             .haze
             .expect("Mars has dust");
         assert!(haze.asymmetry[2] > haze.asymmetry[0]);
+    }
+
+    #[test]
+    fn earth_has_about_a_thousand_grams_of_air_on_each_square_cm_and_mars_sixteen() {
+        let earth = AirColumn::of(&rocky(255.0, 288.0, 1.013), 9.81);
+        let mars = AirColumn::of(&rocky(206.0, 210.0, 0.006), 3.72);
+        assert!((1000.0..1070.0).contains(&earth.mass_g_cm2));
+        assert!((15.0..17.0).contains(&mars.mass_g_cm2));
     }
 }

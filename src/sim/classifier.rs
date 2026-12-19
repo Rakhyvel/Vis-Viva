@@ -4,7 +4,7 @@ use crate::sim::{
     atmosphere::{rocky, Atmosphere, THINNEST_BAR},
     bodies::{greenhouse_factor, Body},
     geomes::{Geome, GeomeStack, Layer},
-    optics::Infrared,
+    optics::AirColumn,
     sensor::{Band, Instrument, Observations},
 };
 
@@ -19,7 +19,7 @@ pub struct AirGuess {
     pub pressure: f64,
     pub temperature: f64,
     pub air: Option<Atmosphere>,
-    pub infrared: Infrared,
+    pub column: AirColumn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,7 +125,7 @@ fn air_guesses(t_eq: f64, gravity: f64) -> Vec<AirGuess> {
         pressure: 0.0,
         temperature: t_eq,
         air: None,
-        infrared: Infrared::CLEAR,
+        column: AirColumn::CLEAR,
     };
     std::iter::once(none)
         .chain((0..=STEPS).map(|i| {
@@ -137,7 +137,7 @@ fn air_guesses(t_eq: f64, gravity: f64) -> Vec<AirGuess> {
                 pressure,
                 temperature,
                 air: Some(air),
-                infrared: Infrared::of(&air, gravity),
+                column: AirColumn::of(&air, gravity),
             }
         }))
         .collect()
@@ -290,7 +290,7 @@ fn log_likelihood(
     tile: u32,
     atmo_hypo: &AtmoHypothesis,
 ) -> Vec<f64> {
-    let air = &atmo_hypo.guess.infrared;
+    let air = &atmo_hypo.guess.column;
     let mut logs = vec![0.0; model.equiv_class.len()];
 
     // process each instrument
@@ -535,6 +535,7 @@ mod tests {
     use super::*;
     use crate::sim::{
         geomes::{CrustGeome, MantleGeome, SurfaceGeome},
+        optics::Infrared,
         sensor::Instrument,
     };
 
@@ -786,7 +787,7 @@ mod tests {
         let guesses = air_guesses(206.0, 3.72);
         let truth = guesses[5];
         assert!((0.005..0.008).contains(&truth.pressure));
-        let observations = read_through(&truth.infrared, &varied_ground());
+        let observations = read_through(&truth.column.infrared, &varied_ground());
         let mut known = KnownAtmosphere::guessing(guesses);
         weigh_air(&observations, &mut known);
         assert_eq!(known.likeliest(), truth);
@@ -902,5 +903,24 @@ mod tests {
         update_air(&Observations::default(), &mut known);
         let atmo_hypos = &known.atmo_hypos;
         assert!((atmo_hypos[3].posterior / atmo_hypos[4].posterior - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn neutrons_under_frost_make_ice_the_likeliest_crust() {
+        let frost_on_ice = GeomeStack {
+            surface: Some(SurfaceGeome::WaterIce),
+            crust: CrustGeome::Ice,
+            mantle: MantleGeome::Rock,
+        };
+        let mut observations = reads_like(frost_on_ice, 10.0);
+        let neutrons = Instrument::NeutronSpectrometer;
+        let counts: Vec<f64> = neutrons
+            .signature(&frost_on_ice)
+            .iter()
+            .map(|band| band.mean)
+            .collect();
+        observations.add(neutrons, 0, &counts, 10.0 * PASS, 1.0);
+        let [_, crust, _] = knowledge(&observations);
+        assert!(chance(chances_of(&crust), Geome::Crust(CrustGeome::Ice)) > 0.99);
     }
 }
