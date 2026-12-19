@@ -567,7 +567,8 @@ mod tests {
         let noon = WorldPosition {
             pos: vec3(-EARTH_RADII_PER_AU, 0.0, 0.0),
         };
-        let body = world.spawn((test_body(), noon, tiles, geomes, Observations::default()));
+        let observations = Observations::new(tiles.tris.len());
+        let body = world.spawn((test_body(), noon, tiles, geomes, observations));
         let state = State {
             r: vec3(2.0, 0.0, 0.0),
             v: vec3(0.0, 0.5f64.sqrt(), 0.0),
@@ -757,11 +758,7 @@ mod tests {
         world.get::<&mut WorldPosition>(body).unwrap().pos = vec3(EARTH_RADII_PER_AU, 0.0, 0.0);
         ten_cadences(&world);
         let observations = world.get::<&Observations>(body).unwrap();
-        assert!(observations
-            .of(IR)
-            .unwrap()
-            .iter()
-            .all(|tile| tile.mean.is_empty()));
+        assert!((0..observations.tiles()).all(|tile| observations.revision(tile) == 0));
     }
 
     /// Gets the geometry at the middle and near the edge of a far body, with the sun toward `sun`

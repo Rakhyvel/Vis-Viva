@@ -43,7 +43,6 @@ use crate::{
     sim::{
         bodies::{Body, TileMap},
         docking::PortHost,
-        geomes::{Geome, Layer},
         hierarchy::{Named, ParentBody},
         life_support::Station,
         parts::PartRegistry,
