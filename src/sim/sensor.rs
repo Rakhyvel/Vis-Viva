@@ -14,7 +14,7 @@ use crate::{
         atmosphere::Atmosphere,
         bodies::{Body, Category, TileMap},
         docking::{dock_root, Docking},
-        geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
+        geomes::{GeomeStack, TrueGeomes},
         hierarchy::ParentBody,
         optics::Infrared,
         photometry::{normal_albedo, radiance_factor, Geometry},
@@ -411,29 +411,14 @@ fn first_hit(origin: DVec3, dir: DVec3, radius: f64) -> Option<DVec3> {
 
 /// Gives the bands that an IR spectrometer reads from a tile
 fn ir_signature(stack: &GeomeStack) -> Vec<Band> {
-    // Makes the bands of a crust less deep under regolith
-    const WEATHERED: f64 = 0.3;
     // How much tiles differ from their geome, as a part of the band depth
     const SPREAD: f64 = 0.1;
     // The smallest standard deviation between tiles
     const FLOOR: f64 = 0.003;
 
-    // The band depths at 1, 1.5, and 3 micrometers, for fresh crust with no surface layer
-    let fresh = |crust: CrustGeome| match crust {
-        CrustGeome::Ice => [0.0, 0.5, 0.9],
-        CrustGeome::Mafic => [0.15, 0.0, 0.02],
-        CrustGeome::Basaltic => [0.1, 0.0, 0.02],
-        CrustGeome::Anorthositic => [0.04, 0.0, 0.02],
-        CrustGeome::Felsic => [0.03, 0.0, 0.3],
-    };
-    let depths = match stack.surface {
-        // Frost hides the crust because light goes into only the top micrometers
-        Some(SurfaceGeome::WaterIce) => fresh(CrustGeome::Ice),
-        // Space weathering makes the bands of old dust less deep
-        Some(SurfaceGeome::Regolith) => fresh(stack.crust).map(|depth| depth * WEATHERED),
-        Some(SurfaceGeome::ImpactEjecta) | None => fresh(stack.crust),
-    };
-    depths
+    stack
+        .spectrum()
+        .band_depths
         .map(|mean| Band {
             mean,
             sigma: SPREAD * mean + FLOOR,
@@ -510,7 +495,7 @@ mod tests {
         render::icosphere::generate,
         sim::{
             bodies::Category,
-            geomes::MantleGeome,
+            geomes::{CrustGeome, MantleGeome, SurfaceGeome},
             resources::test_world::{host, panel},
         },
     };

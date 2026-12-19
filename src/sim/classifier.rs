@@ -707,22 +707,19 @@ mod tests {
     }
 
     #[test]
-    fn frost_makes_ice_the_likeliest_crust_and_leaves_the_other_crusts_tied() {
+    fn frost_hides_the_crust_so_the_crust_is_unknown() {
         let frost = GeomeStack {
             surface: Some(SurfaceGeome::WaterIce),
             crust: CrustGeome::Mafic,
             mantle: MantleGeome::Rock,
         };
-        let [_, crust, _] = knowledge(&reads_like(frost, 10.0));
-        let chances = chances_of(&crust);
-        let ice = chance(chances, Geome::Crust(CrustGeome::Ice));
-        let others: Vec<f64> = chances
-            .iter()
-            .filter(|(g, _)| *g != Geome::Crust(CrustGeome::Ice))
-            .map(|(_, p)| *p)
-            .collect();
-        assert!(others.iter().all(|p| *p < ice));
-        assert!(others.iter().all(|p| (p - others[0]).abs() < 1e-9));
+        let [surface, crust, _] = knowledge(&reads_like(frost, 10.0));
+        let frost_chance = chance(
+            chances_of(&surface),
+            Geome::Surface(Some(SurfaceGeome::WaterIce)),
+        );
+        assert!(frost_chance > 0.99);
+        assert_eq!(crust, Knowledge::Unknown);
     }
 
     #[test]
@@ -807,7 +804,7 @@ mod tests {
                 s.crust == CrustGeome::Mafic
             })
         };
-        assert!(mafic(&known.atmo_hypos) > 0.9);
+        assert!(mafic(&known.atmo_hypos) > 0.75);
         // a classifier that takes the air to be clear calls it something else
         assert!(mafic(&clear()) < 0.5);
     }

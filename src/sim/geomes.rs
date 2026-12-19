@@ -1,4 +1,4 @@
-use std::f64::consts::TAU;
+use std::{f64::consts::TAU, sync::LazyLock};
 
 use nalgebra_glm::{vec3, DVec3};
 use rand::Rng;
@@ -6,7 +6,7 @@ use rand::Rng;
 use crate::sim::{
     atmosphere::{Atmosphere, Clouds},
     bodies::{Body, TileMap},
-    minerals::{GeomeRecipe, Mineral},
+    minerals::{GeomeRecipe, Mineral, Spectrum},
 };
 
 // TODO:
@@ -71,7 +71,6 @@ impl MantleGeome {
     pub const ALL: [MantleGeome; 3] = [MantleGeome::Rock, MantleGeome::Ocean, MantleGeome::Iron];
 }
 
-#[allow(dead_code)]
 impl SurfaceGeome {
     pub fn recipe(self, crust: CrustGeome) -> GeomeRecipe {
         match self {
@@ -93,7 +92,7 @@ impl SurfaceGeome {
             SurfaceGeome::ImpactEjecta => GeomeRecipe {
                 minerals: crust.recipe().minerals,
                 porosity: 0.4,
-                grain_size_um: 1000.0,
+                grain_size_um: crust.recipe().grain_size_um,
                 weathering: 0.0,
                 thickness_m: 10.0,
             },
@@ -101,7 +100,6 @@ impl SurfaceGeome {
     }
 }
 
-#[allow(dead_code)]
 impl CrustGeome {
     pub fn recipe(self) -> GeomeRecipe {
         // generate solid rock with a few percent of cracks, and crystals half a mm across
@@ -221,27 +219,32 @@ impl GeomeStack {
         stacks
     }
 
-    pub fn single_scattering_albedo(&self) -> f64 {
-        // old dust is darker than the crust it comes from
-        const WEATHERED: f64 = 0.5;
-        // single-scatter albedo of frost
-        const FROST: f64 = 0.91;
-
-        // the single scattering albedo of fresh crust with no surface layer
-        let fresh = match self.crust {
-            CrustGeome::Ice => 0.84,
-            CrustGeome::Mafic => 0.24,
-            CrustGeome::Anorthositic => 0.48,
-            CrustGeome::Basaltic => 0.34,
-            CrustGeome::Felsic => 0.55,
-        };
+    pub fn top(&self) -> GeomeRecipe {
         match self.surface {
-            Some(SurfaceGeome::WaterIce) => FROST,
-            Some(SurfaceGeome::Regolith) => fresh * WEATHERED,
-            Some(SurfaceGeome::ImpactEjecta) | None => fresh,
+            Some(surface) => surface.recipe(self.crust),
+            None => self.crust.recipe(),
         }
     }
+
+    pub fn spectrum(&self) -> Spectrum {
+        SPECTRA
+            .iter()
+            .find(|(stack, _)| stack == self)
+            .expect("SPECTRA holds every stack")
+            .1
+    }
+
+    pub fn single_scattering_albedo(&self) -> f64 {
+        self.spectrum().albedo[1]
+    }
 }
+
+static SPECTRA: LazyLock<Vec<(GeomeStack, Spectrum)>> = LazyLock::new(|| {
+    GeomeStack::all()
+        .into_iter()
+        .map(|stack| (stack, stack.top().spectrum()))
+        .collect()
+});
 
 pub struct TrueGeomes(pub Vec<GeomeStack>);
 
@@ -690,5 +693,16 @@ mod tests {
         let rock = MantleGeome::Rock.recipe().bulk().magnetic.conductivity;
         assert!(ocean > 1e6 * rock);
         assert_eq!(MantleGeome::Iron.recipe().bulk().dielectric, None);
+    }
+
+    #[test]
+    fn every_top_layer_scatters_light_back() {
+        for stack in GeomeStack::all() {
+            let spectrum = stack.spectrum();
+            assert!(
+                spectrum.albedo.iter().all(|w| (0.0..1.0).contains(w)),
+                "{stack:?}"
+            );
+        }
     }
 }

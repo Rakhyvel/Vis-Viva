@@ -24,7 +24,8 @@ use crate::{
     },
     sim::{
         bodies::{Body, Category, Spin},
-        geomes::{CrustGeome, GeomeStack, SurfaceGeome, TrueGeomes},
+        geomes::{GeomeStack, TrueGeomes},
+        photometry::normal_albedo,
         world_position::WorldPosition,
     },
 };
@@ -218,23 +219,11 @@ fn geome_texture(geomes: &TrueGeomes, renderer: &RenderContext) -> TextureId {
 
 /// Roughly what a tile looks like from orbit
 pub(crate) fn geome_color(stack: GeomeStack) -> [u8; 3] {
-    const SPACE_WEATHERED: [u8; 3] = [110, 100, 90];
-    let crust = match stack.crust {
-        CrustGeome::Ice => [175, 205, 230],
-        CrustGeome::Mafic => [55, 60, 75],
-        CrustGeome::Anorthositic => [205, 205, 200],
-        CrustGeome::Basaltic => [60, 60, 65],
-        CrustGeome::Felsic => [205, 165, 135],
-    };
-
-    match stack.surface {
-        None => crust,
-        // Ground up crust, darkened and reddened by the solar wind
-        Some(SurfaceGeome::Regolith) => mix(crust, SPACE_WEATHERED, 0.5),
-        // Freshly dug crust the solar wind hasn't darkened yet
-        Some(SurfaceGeome::ImpactEjecta) => mix(crust, [255, 255, 255], 0.6),
-        Some(SurfaceGeome::WaterIce) => [235, 245, 255],
-    }
+    stack.spectrum().albedo.map(|w| {
+        // A texel holds at most 1, but frost at full phase looks brighter than a white sheet
+        let linear = normal_albedo(w).min(1.0);
+        (linear.powf(1.0 / 2.2) * 255.0).round() as u8
+    })
 }
 
 pub(crate) fn ground_albedo(geomes: &TrueGeomes) -> Option<[f64; 3]> {
@@ -248,14 +237,10 @@ pub(crate) fn ground_albedo(geomes: &TrueGeomes) -> Option<[f64; 3]> {
     }))
 }
 
-fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
-    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::geomes::MantleGeome;
+    use crate::sim::geomes::{CrustGeome, MantleGeome, SurfaceGeome};
 
     #[test]
     fn regolith_keeps_the_maria_darker_than_the_highlands() {

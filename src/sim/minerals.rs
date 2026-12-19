@@ -3,6 +3,20 @@
 /// Percent of the volume that metal grains need to have continuity
 const PERCOLATION: f64 = 0.29;
 
+/// Wavelengths, in um, of the absorption bands in `SpectralSignature::band_depths`
+pub const BANDS_UM: [f64; 3] = [1.0, 2.0, 3.0];
+/// Wavelengths, in um, of RGB light in `SpectralSignature::reflectance`
+pub const VISIBLE_UM: [f64; 3] = [0.7, 0.55, 0.45];
+
+/// How much light the outer face of a grain reflects before any goes in
+const SURFACE_REFLECTION: f64 = 0.09;
+/// The size, in um, of the grains of the powders whose reflectance is in `SpectralSignature`
+const LIBRARY_GRAIN_UM: f64 = 100.0;
+/// How much light the rims of a fully weathered grain soak up
+const RIM_DARKENING: f64 = 1.5;
+/// How much more light the rims soak up at 0.55 um for each unit of the mass share of iron in the layer
+const IRONG_DARKENING: f64 = 9.5;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Element {
     H,
@@ -77,13 +91,11 @@ impl ElementalComposition {
         Self(masses.map(|mass| mass / total))
     }
 
+    /// How much mass of the elemental composition `element` takes up
     pub fn share(&self, element: Element) -> f64 {
         self.0[element.index()]
     }
 }
-
-/// Wavelengths, in um, of the absorption bands in `SpectralSignature::band_depths`
-pub const BANDS_UM: [f64; 3] = [1.0, 2.0, 3.0];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpectralSignature {
@@ -562,6 +574,95 @@ impl GeomeRecipe {
     }
 }
 
+/// How a grain scatters light
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spectrum {
+    /// The single scattering albedo at each of `VISIBLE_UM`
+    pub albedo: [f64; 3],
+    /// How deep the absorption band at each `BANDS_UM` is, as a share of the light around it
+    pub band_depths: [f64; 3],
+}
+
+impl GeomeRecipe {
+    pub fn spectrum(&self) -> Spectrum {
+        assert!(
+            self.grain_size_um > 0.0,
+            "only a layer of grains scatters light back"
+        );
+
+        let iron_mass = self.bulk().elements.share(Element::Fe);
+        let rims = |wavelength_um: f64| {
+            // how much darkening is caused due to weathering
+            self.weathering * (RIM_DARKENING + IRONG_DARKENING * iron_mass * 0.55 / wavelength_um)
+        };
+
+        // get the volume of each mineral
+        let volume_per_gram: f64 = self
+            .minerals
+            .iter()
+            .map(|&(mineral, share)| share / mineral.properties().density)
+            .sum();
+        let volumes: Vec<(SpectralSignature, f64)> = self
+            .minerals
+            .iter()
+            .map(|&(mineral, share)| {
+                let p = mineral.properties();
+                (p.spectrum, share / p.density / volume_per_gram)
+            })
+            .collect();
+
+        // calculate the combined reflectance of each mineral
+        let combined_reflectance =
+            |of: &dyn Fn(&SpectralSignature) -> f64, wavelength_um: f64| -> f64 {
+                volumes
+                    .iter()
+                    .map(|(spectrum, volume)| {
+                        let w = grain_albedo(of(spectrum), self.grain_size_um, rims(wavelength_um));
+                        volume * w
+                    })
+                    .sum()
+            };
+
+        let albedo =
+            std::array::from_fn(|c| combined_reflectance(&|s| s.reflectance[c], VISIBLE_UM[c]));
+        let band_depths = std::array::from_fn(|b| {
+            // the light just outside each band, which the red reflectance stands in for
+            let around = combined_reflectance(&|s| s.reflectance[0], BANDS_UM[b]);
+            let inside = combined_reflectance(
+                &|s| s.reflectance[0] * (1.0 - s.band_depths[b]),
+                BANDS_UM[b],
+            );
+            1.0 - reflectance(inside) / reflectance(around)
+        });
+
+        Spectrum {
+            albedo,
+            band_depths,
+        }
+    }
+}
+
+/// How much light a deep layer of grains reflects, given its single scatter albedo `w`
+pub fn reflectance(w: f64) -> f64 {
+    let g = (1.0 - w).sqrt();
+    (1.0 - g) / (1.0 + g)
+}
+
+fn single_scattering_albedo(reflectance: f64) -> f64 {
+    1.0 - ((1.0 - reflectance) / (1.0 + reflectance)).powi(2)
+}
+
+fn grain_albedo(reflectance: f64, size_um: f64, rims: f64) -> f64 {
+    let w = single_scattering_albedo(reflectance);
+    assert!(
+        w > SURFACE_REFLECTION,
+        "a grain sends back at least the light that its outer face reflects"
+    );
+    let through = (w - SURFACE_REFLECTION) / (1.0 - SURFACE_REFLECTION);
+    let through = through.powf(size_um / LIBRARY_GRAIN_UM) * (-rims).exp();
+    SURFACE_REFLECTION + (1.0 - SURFACE_REFLECTION) * through
+}
+
 fn geometric_mean(
     volumes: &[(MineralProperties, f64)],
     of: impl Fn(&MineralProperties) -> f64,
@@ -651,7 +752,7 @@ mod tests {
         GeomeRecipe {
             minerals,
             porosity,
-            grain_size_um: 100.0,
+            grain_size_um: LIBRARY_GRAIN_UM,
             weathering: 0.0,
             thickness_m: 1.0,
         }
@@ -698,6 +799,64 @@ mod tests {
         assert!(speckled.permittivity > clean.permittivity);
         let metal = solid(&[(Mineral::Olivine, 0.3), (Mineral::IronNickel, 0.7)], 0.0).bulk();
         assert_eq!(metal.dielectric, None);
+    }
+
+    #[test]
+    fn reflectance_and_single_scattering_albedo_undo_each_other() {
+        for r in [0.05, 0.3, 0.9] {
+            assert!((reflectance(single_scattering_albedo(r)) - r).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn a_fresh_layer_of_library_powder_has_the_spectrum_of_its_mineral() {
+        let spectrum = solid(&[(Mineral::Olivine, 1.0)], 0.0).spectrum();
+        let olivine = Mineral::Olivine.properties().spectrum;
+        for (w, r) in spectrum.albedo.iter().zip(olivine.reflectance) {
+            assert!((reflectance(*w) - r).abs() < 1e-12);
+        }
+        for (a, b) in spectrum.band_depths.iter().zip(olivine.band_depths) {
+            assert!((a - b).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn a_little_dark_ilmenite_darkens_a_mix_far_more_than_its_share() {
+        let mix = solid(
+            &[(Mineral::Plagioclase, 0.9), (Mineral::Ilmenite, 0.1)],
+            0.0,
+        );
+        let plagioclase = Mineral::Plagioclase.properties().spectrum.reflectance[1];
+        let ilmenite = Mineral::Ilmenite.properties().spectrum.reflectance[1];
+        // the ilmenite is 6% of the volume
+        let linear = 0.94 * plagioclase + 0.06 * ilmenite;
+        assert!(reflectance(mix.spectrum().albedo[1]) < linear - 0.05);
+    }
+
+    #[test]
+    fn bigger_grains_are_darker_and_show_deeper_bands() {
+        let fine = solid(&[(Mineral::Orthopyroxene, 1.0)], 0.0);
+        let coarse = GeomeRecipe {
+            grain_size_um: 500.0,
+            ..fine
+        };
+        assert!(coarse.spectrum().albedo[1] < fine.spectrum().albedo[1]);
+        assert!(coarse.spectrum().band_depths[0] > fine.spectrum().band_depths[0]);
+    }
+
+    #[test]
+    fn weathering_darkens_and_reddens_and_makes_the_bands_less_deep() {
+        let fresh = solid(&[(Mineral::Orthopyroxene, 1.0)], 0.0);
+        let mature = GeomeRecipe {
+            weathering: 1.0,
+            ..fresh
+        }
+        .spectrum();
+        let fresh = fresh.spectrum();
+        let redness = |s: Spectrum| s.albedo[0] / s.albedo[2];
+        assert!(mature.albedo[1] < fresh.albedo[1]);
+        assert!(redness(mature) > redness(fresh));
+        assert!(mature.band_depths[0] < fresh.band_depths[0]);
     }
 
     #[test]
