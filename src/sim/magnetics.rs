@@ -6,11 +6,15 @@ use num_complex::Complex64;
 use crate::{
     astro::{
         state::State,
-        units::{EARTH_RADII_PER_AU, HOURS_PER_YEAR, SECONDS_PER_DAY, SECONDS_PER_HOUR},
+        units::{
+            EARTH_RADII_PER_AU, HOURS_PER_YEAR, METERS_PER_EARTH_RADIUS, SECONDS_PER_DAY,
+            SECONDS_PER_HOUR,
+        },
     },
     sim::{
         bodies::{Body, Category, Dipole},
         hierarchy::ParentBody,
+        minerals::GeomeRecipe,
     },
 };
 
@@ -24,12 +28,6 @@ pub struct OutsideField {
     pub nanotesla: f64,
     /// how long one swing takes, in s
     pub period_s: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Induction {
-    pub radius_m: f64,
-    pub field: OutsideField,
 }
 
 impl OutsideField {
@@ -58,6 +56,30 @@ impl OutsideField {
             }
 
             _ => solar_wind(au),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Magnetics {
+    pub radius_m: f64,
+    /// the part of the field around the body that swings back and forth
+    pub outside: OutsideField,
+    /// how strong the field of its own dynamo is now, at the equator, in T
+    pub now_tesla: f64,
+    /// how strong the field of its own dynamo was at the equator when its crust cooled, in T
+    pub ancient_tesla: f64,
+}
+
+impl Magnetics {
+    pub fn of(world: &World, body: &Body, orbit: &State, parent: Entity) -> Self {
+        Self {
+            radius_m: body.body_radius * METERS_PER_EARTH_RADIUS,
+            outside: OutsideField::around(world, orbit, parent),
+            now_tesla: body
+                .magnetic_field
+                .map_or(0.0, |dipole| dipole.surface_tesla),
+            ancient_tesla: body.ancient_field.unwrap_or(0.0),
         }
     }
 }
@@ -122,18 +144,50 @@ fn cot(z: Complex64) -> Complex64 {
     Complex64::i() * (e + 1.0) / (e - 1.0)
 }
 
+/// How strongly the crust is, in nT
+pub fn crust_nanotesla(crust: &GeomeRecipe, magnetics: &Magnetics) -> f64 {
+    // the stripes over the southern highlands of Mars are about 200 km wide (Connerney et al. 1999)
+    const PATCH_RADIUS_M: f64 = 1e5;
+    // about as low as an orbit goes
+    const HEIGHT_M: f64 = 1e5;
+
+    let magnetic = crust.bulk().magnetic;
+    let inside = magnetic.remanence * magnetics.ancient_tesla
+        + magnetic.susceptibility * magnetics.now_tesla;
+    // how much of the sky above the middle of the patch its top covers, less its bottom
+    let slant = |depth: f64| depth / depth.hypot(PATCH_RADIUS_M);
+    let seen = slant(HEIGHT_M + crust.thickness_m) - slant(HEIGHT_M);
+    1e9 * inside.abs() / 2.0 * seen
+}
+
 /// A body as big as Europa, in a field that swings like the one Jupiter gives it
 #[cfg(test)]
-pub const EUROPA: Induction = Induction {
+pub const EUROPA: Magnetics = Magnetics {
     radius_m: 1.561e6,
-    field: OutsideField {
+    outside: OutsideField {
         nanotesla: 200.0,
         period_s: 11.2 * SECONDS_PER_HOUR,
     },
+    now_tesla: 0.0,
+    ancient_tesla: 0.0,
+};
+
+/// A body like Earth, which keeps the field that its crust cooled in
+#[cfg(test)]
+pub const EARTH: Magnetics = Magnetics {
+    radius_m: 6.371e6,
+    outside: OutsideField {
+        nanotesla: 5.0,
+        period_s: 27.0 * SECONDS_PER_DAY,
+    },
+    now_tesla: 3.1e-5,
+    ancient_tesla: 3.1e-5,
 };
 
 #[cfg(test)]
 mod tests {
+    use crate::sim::geomes::CrustGeome;
+
     use super::*;
 
     const EUROPA_M: f64 = 1.561e6;
@@ -186,6 +240,7 @@ mod tests {
             crustal_metals: 0.0,
             tidal_heating: 0.0,
             magnetic_field: Some(dipole),
+            ancient_field: None,
             density: 1.33,
             mu: 0.0,
         };
@@ -222,5 +277,25 @@ mod tests {
             tilt: 0.0,
         };
         assert!((8.0..12.0).contains(&magnetopause(1.0, earth, 1.0)));
+    }
+
+    #[test]
+    fn continents_and_sea_floors_stand_out_by_tens_of_nt_and_lunar_highlands_by_almost_none() {
+        // Earth's crust gives tens of nT, 100 km up (Maus et al. 2009)
+        let continent = crust_nanotesla(&CrustGeome::Felsic.recipe(), &EARTH);
+        let sea_floor = crust_nanotesla(&CrustGeome::Basaltic.recipe(), &EARTH);
+        assert!((30.0..300.0).contains(&continent));
+        assert!((10.0..100.0).contains(&sea_floor));
+        let moon = Magnetics {
+            now_tesla: 0.0,
+            ..EARTH
+        };
+        assert!(crust_nanotesla(&CrustGeome::Anorthositic.recipe(), &moon) < 1.0);
+    }
+
+    #[test]
+    fn a_body_that_never_had_a_dynamo_has_no_magnetized_crust() {
+        let felsic = CrustGeome::Felsic.recipe();
+        assert_eq!(crust_nanotesla(&felsic, &EUROPA), 0.0);
     }
 }

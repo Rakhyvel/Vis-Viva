@@ -17,7 +17,7 @@ use crate::{
         docking::{dock_root, Docking},
         geomes::{GeomeStack, TrueGeomes},
         hierarchy::ParentBody,
-        induction::{response, Induction},
+        magnetics::{crust_nanotesla, response, Magnetics},
         minerals::{Element, GeomeRecipe, Mineral},
         optics::AirColumn,
         photometry::{normal_albedo, radiance_factor, Geometry},
@@ -84,7 +84,7 @@ impl Instrument {
     }
 
     pub fn has_scope(&self) -> bool {
-        *self != Instrument::Magnetometer
+        true // keep just in case there's one that doesn't in the future
     }
 
     pub fn layer_signature(&self, layer: &GeomeRecipe) -> Vec<Band> {
@@ -163,20 +163,20 @@ impl Instrument {
                 gain: 1.0,
             }],
 
-            // Neither band is affected by air
+            // No band is affected by air
             Instrument::Magnetometer => vec![
                 AirEffect {
                     offset: 0.0,
                     gain: 1.0,
                 };
-                2
+                3
             ],
         }
     }
 
-    pub fn signature_on(&self, stack: &GeomeStack, induction: &Induction) -> Vec<Band> {
+    pub fn signature_on(&self, stack: &GeomeStack, magnetics: &Magnetics) -> Vec<Band> {
         match self {
-            Instrument::Magnetometer => magnetometer_signature(stack, induction),
+            Instrument::Magnetometer => magnetometer_signature(stack, magnetics),
             _ => self.signature(stack),
         }
     }
@@ -497,7 +497,7 @@ pub fn pixel_shades(
         .get::<&TrueGeomes>(body)
         .expect("every body has TrueGeomes");
     let air = air_of(world, body);
-    let induction = world.get::<&Induction>(body).ok();
+    let magnetics = world.get::<&Magnetics>(body).ok();
     pixels
         .iter()
         .map(|pixel| match *pixel {
@@ -508,11 +508,11 @@ pub fn pixel_shades(
                 geometry,
             } => {
                 let stack = &geomes.0[tile as usize];
-                let induction = induction
+                let magnetics = magnetics
                     .as_deref()
-                    .expect("every body with tiles has an Induction");
+                    .expect("every body with tiles has an Magnetics");
                 Some(tile_shade(
-                    instrument, body, tile, stack, geometry, air, induction,
+                    instrument, body, tile, stack, geometry, air, magnetics,
                 ))
             }
             // A body with no tiles has no grains to scatter, just do lambert
@@ -535,7 +535,7 @@ fn tile_shade(
     stack: &GeomeStack,
     geometry: Geometry,
     air: AirColumn,
-    induction: &Induction,
+    magnetics: &Magnetics,
 ) -> f64 {
     // the reading of the first band, scaled from `low` to `high`
     let scaled = |band: usize, low: f64, high: f64| {
@@ -551,7 +551,7 @@ fn tile_shade(
             stack,
             exact,
             path,
-            induction,
+            magnetics,
             &mut rand::thread_rng(),
         )[band];
         ((value - low) / (high - low)).clamp(0.0, 1.0)
@@ -638,9 +638,9 @@ fn observe(
         .expect("every body has TrueGeomes");
 
     let air = air_of(world, body);
-    let induction = *world
-        .get::<&Induction>(body)
-        .expect("every body with tiles has an Induction");
+    let magnetics = *world
+        .get::<&Magnetics>(body)
+        .expect("every body with tiles has an Magnetics");
     let sunlit = instrument.needs_sunlight();
     // Map each observed tile to the light it sends from its share of the pixels hitting the body
     let mut footprint: HashMap<u32, (f64, f64)> = HashMap::new();
@@ -665,7 +665,7 @@ fn observe(
             air,
             airmass: paths / weight,
         };
-        let z = reading(instrument, body, tile, stack, weight, path, &induction, rng);
+        let z = reading(instrument, body, tile, stack, weight, path, &magnetics, rng);
         observations.add(instrument, tile, &z, weight, path.airmass);
     }
 
@@ -787,28 +787,34 @@ fn radar_signature(layer: &GeomeRecipe) -> Vec<Band> {
     }]
 }
 
-/// Get the in-phase and quadrature reponses
-fn magnetometer_signature(stack: &GeomeStack, induction: &Induction) -> Vec<Band> {
-    const SPREAD: f64 = 0.01;
+/// Get the in-phase and quadrature reponses, and the field of the magnetized crust
+fn magnetometer_signature(stack: &GeomeStack, magnetics: &Magnetics) -> Vec<Band> {
+    const SWING_SPREAD: f64 = 0.01;
+    const PATCH_SPREAD: f64 = 0.5;
     const FLOOR: f64 = 0.1;
 
+    let band = |mean: f64, spread: f64| Band {
+        mean,
+        sigma: spread * mean + FLOOR,
+    };
+
     let conductivity = stack.mantle.recipe().bulk().magnetic.conductivity;
-    let field = induction.field;
+    let outside = magnetics.outside;
     let answer = response(
         conductivity,
-        induction.radius_m,
-        induction.radius_m,
-        field.period_s,
+        magnetics.radius_m,
+        magnetics.radius_m,
+        outside.period_s,
     );
-    [answer.re, -answer.im]
-        .map(|share| {
-            let mean = field.nanotesla * share;
-            Band {
-                mean,
-                sigma: SPREAD * mean + FLOOR,
-            }
-        })
-        .into()
+
+    vec![
+        band(outside.nanotesla * answer.re, SWING_SPREAD),
+        band(-outside.nanotesla * answer.im, SWING_SPREAD),
+        band(
+            crust_nanotesla(&stack.crust.recipe(), magnetics),
+            PATCH_SPREAD,
+        ),
+    ]
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -847,7 +853,7 @@ pub fn reading(
     stack: &GeomeStack,
     weight: f64,
     path: AirPath,
-    induction: &Induction,
+    magnetics: &Magnetics,
     rng: &mut impl Rng,
 ) -> Vec<f64> {
     // Give each tile a fixed difference from the mean of its geome
@@ -859,7 +865,7 @@ pub fn reading(
     // Give more noise to a tile that sends less light to the sensor
     let noise = instrument.noise() / weight.sqrt();
     let ground: Vec<f64> = instrument
-        .signature_on(stack, induction)
+        .signature_on(stack, magnetics)
         .iter()
         .map(|band| {
             let v: f64 = tile_rng.sample(StandardNormal);
@@ -890,7 +896,7 @@ mod tests {
             atmosphere::rocky,
             bodies::Category,
             geomes::{CrustGeome, MantleGeome, SurfaceGeome},
-            induction::{OutsideField, EUROPA},
+            magnetics::{OutsideField, EARTH, EUROPA},
             resources::test_world::{host, panel},
         },
     };
@@ -930,6 +936,7 @@ mod tests {
             crustal_metals: 0.0,
             tidal_heating: 0.0,
             magnetic_field: None,
+            ancient_field: None,
             density: 3.0,
             mu: 1.0,
         }
@@ -1432,7 +1439,7 @@ mod tests {
         let [k, th, _] = [0, 1, 2].map(|band| read(CrustGeome::Felsic)[band].mean);
         assert!(k > 2.0 && th > 5.0);
         let iron = |crust| read(crust)[2].mean;
-        assert!(iron(CrustGeome::Mafic) > 1.8 * iron(CrustGeome::Basaltic));
+        assert!(iron(CrustGeome::Mafic) > 1.5 * iron(CrustGeome::Basaltic));
     }
 
     #[test]
@@ -1491,10 +1498,10 @@ mod tests {
 
     #[test]
     fn a_body_with_no_swinging_field_around_it_gives_the_magnetometer_nothing() {
-        let still = Induction {
-            field: OutsideField {
+        let still = Magnetics {
+            outside: OutsideField {
                 nanotesla: 0.0,
-                ..EUROPA.field
+                ..EUROPA.outside
             },
             ..EUROPA
         };
@@ -1514,5 +1521,19 @@ mod tests {
         ten_cadences(&world);
         let known = world.get::<&KnownProperties>(body).unwrap();
         assert!(known.knows(BodyProperty::MagneticField));
+    }
+
+    #[test]
+    fn the_magnetometer_reads_continents_above_sea_floors_and_mare_not_at_all() {
+        let crust = |crust| {
+            let bands = MAGNETOMETER.signature_on(&stack(None, crust, MantleGeome::Rock), &EARTH);
+            bands[2].mean
+        };
+        let continent = crust(CrustGeome::Felsic);
+        let sea_floor = crust(CrustGeome::Basaltic);
+        let mare = crust(CrustGeome::Mafic);
+        assert!(continent > 2.0 * sea_floor);
+        assert!(sea_floor > 10.0);
+        assert!(mare < 1.0);
     }
 }

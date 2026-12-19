@@ -289,6 +289,7 @@ mod tests {
             crustal_metals: 0.0,
             tidal_heating: 0.0,
             magnetic_field: None,
+            ancient_field: None,
             density: 3.0,
             mu: 1.0,
         }

@@ -133,6 +133,8 @@ pub struct Magnetic {
     pub susceptibility: f64,
     /// The electrical conductivity in S/m
     pub conductivity: f64,
+    /// How strongly it keeps the field that it cooled in
+    pub remanence: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -221,6 +223,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: 1.0e-3,
                     conductivity: 1e-10,
+                    remanence: 0.0,
                 },
                 thermal_conductivity: 5.1,
                 specific_heat: 830.0,
@@ -246,6 +249,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: 1.5e-3,
                     conductivity: 1e-10,
+                    remanence: 0.0,
                 },
                 thermal_conductivity: 4.3,
                 specific_heat: 790.0,
@@ -272,6 +276,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: 2.5e-3,
                     conductivity: 1e-10,
+                    remanence: 0.0,
                 },
                 thermal_conductivity: 4.0,
                 specific_heat: 750.0,
@@ -298,6 +303,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: -1.4e-5,
                     conductivity: 1e-12,
+                    remanence: 0.0,
                 },
                 thermal_conductivity: 1.7,
                 specific_heat: 760.0,
@@ -323,6 +329,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: -1.3e-5,
                     conductivity: 1e-12,
+                    remanence: 0.0,
                 },
                 thermal_conductivity: 2.3,
                 specific_heat: 730.0,
@@ -341,6 +348,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: -1.5e-5,
                     conductivity: 1e-12,
+                    remanence: 0.0,
                 },
                 thermal_conductivity: 7.7,
                 specific_heat: 740.0,
@@ -361,6 +369,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: 4e-3,
                     conductivity: 1.0,
+                    remanence: 0.0, // only order into a magnet below 57 (Ishikawa and Akimoto 1957)
                 },
                 thermal_conductivity: 2.4,
                 specific_heat: 660.0,
@@ -380,6 +389,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: 6e-3,
                     conductivity: 1e-2,
+                    remanence: 1.0,
                 },
                 thermal_conductivity: 11.3,
                 specific_heat: 650.0,
@@ -396,6 +406,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: 3.0,
                     conductivity: 2e4,
+                    remanence: 3.0,
                 },
                 thermal_conductivity: 5.1,
                 specific_heat: 650.0,
@@ -422,6 +433,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: 3e-4,
                     conductivity: 1e-4,
+                    remanence: 0.0,
                 },
                 thermal_conductivity: 1.9,
                 specific_heat: 800.0,
@@ -441,6 +453,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: -9e-6,
                     conductivity: 1e-6,
+                    remanence: 0.0,
                 },
                 // at 0 C, and it rises in the cold, as about 567 / T, to 5.7 near 100 K
                 thermal_conductivity: 2.2,
@@ -468,6 +481,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: -9e-6,
                     conductivity: 3.0,
+                    remanence: 0.0,
                 },
                 thermal_conductivity: 0.56,
                 specific_heat: 3900.0,
@@ -484,6 +498,7 @@ impl Mineral {
                 magnetic: Magnetic {
                     susceptibility: 1000.0,
                     conductivity: 1e7,
+                    remanence: 3.0,
                 },
                 thermal_conductivity: 30.0,
                 specific_heat: 450.0,
@@ -559,6 +574,12 @@ impl GeomeRecipe {
             .sum::<f64>()
             * (1.0 - self.porosity);
 
+        let remanence: f64 = volumes
+            .iter()
+            .map(|(min_prop, vol)| vol * min_prop.magnetic.remanence)
+            .sum::<f64>()
+            * (1.0 - self.porosity);
+
         Bulk {
             density: grain_density * (1.0 - self.porosity),
             elements: ElementalComposition(elements),
@@ -566,6 +587,7 @@ impl GeomeRecipe {
             magnetic: Magnetic {
                 susceptibility,
                 conductivity: geometric_mean(&volumes, |min_prop| min_prop.magnetic.conductivity),
+                remanence,
             },
             thermal_conductivity: geometric_mean(&volumes, |min_prop| {
                 min_prop.thermal_conductivity

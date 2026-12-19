@@ -23,6 +23,7 @@ pub struct Body {
     pub crustal_metals: f64,     // how much iron is bound up by oxygen
     pub tidal_heating: f64,      // motion of the ocean, or whatever
     pub magnetic_field: Option<Dipole>,
+    pub ancient_field: Option<f64>,
     pub density: f64, // In g/cm^3
     pub mu: f64,      // In (earth radii)^3 * years^-2
 }
@@ -286,6 +287,7 @@ mod tests {
             crustal_metals: 0.2,
             tidal_heating: 0.0,
             magnetic_field: None,
+            ancient_field: None,
             density: 5.5,
             mu: 0.0,
         }

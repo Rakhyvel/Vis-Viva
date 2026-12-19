@@ -285,6 +285,7 @@ fn generate_planet(
         crustal_metals,
         tidal_heating: 1.0 - ice_retention, // tides boil off a moon's ice TODO: Real tidal heating drops off much faster than this
         magnetic_field: None,               // to be set in set_spin
+        ancient_field: None,                // to be set in set_spin
         density,
         mu,
     };
@@ -300,6 +301,13 @@ fn set_spin(rng: &mut impl Rng, body: &mut Body, dist_from_sun: f64, rotation_pe
         rotation_period_hours,
     )
     .then(|| sample_dipole(rng, body.body_radius));
+    body.ancient_field = match body.magnetic_field {
+        Some(dipole) => Some(dipole.surface_tesla),
+        None if had_early_dynamo(body.body_radius, dist_from_sun) => {
+            Some(sample_dipole(rng, body.body_radius).surface_tesla)
+        }
+        None => None,
+    };
 
     let t_eq = calculate_bare_temperature(dist_from_sun);
     body.atmos_pressure = if has_envelope(body.body_radius, dist_from_sun) {
@@ -388,7 +396,7 @@ fn generate_moon(rng: &mut impl Rng, dist_from_sun: f64, mass: f64, ice_retentio
     // iterate a couple times to get a more accurate density
     // (newton method?!)
     for _ in 0..3 {
-        let radius = guess * (mass / moon.mass()).cbrt();
+        let radius = moon.body_radius * (mass / moon.mass()).cbrt();
         moon = generate_planet(
             rng,
             dist_from_sun,
@@ -563,6 +571,13 @@ fn has_magnetic_field(
     }
     // rocky planets need a molten core to convect
     body_radius > 0.7 && core_mass_fraction > 0.25 && rotation_period_hours < 100.0
+}
+
+/// Tells whether a body that has no dynamo now had one while its core was young and hot
+fn had_early_dynamo(body_radius: f64, dist_from_sun: f64) -> bool {
+    // anything larger than this has a dynamo at one point in its developmental history
+    const VESTA_RADIUS: f64 = 0.041;
+    body_radius > VESTA_RADIUS && !has_envelope(body_radius, dist_from_sun)
 }
 
 fn sample_size(

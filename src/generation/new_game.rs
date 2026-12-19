@@ -18,9 +18,9 @@ use crate::{
         docking::{next_free_port, Docking, PortHost},
         geomes,
         hierarchy::{Named, ParentBody},
-        induction::{Induction, OutsideField},
         industry::{deliver_craft, Factory},
         life_support::Station,
+        magnetics::{Magnetics, OutsideField},
         parts::{id_hash, PartInventory, PartRegistry},
         propulsion::spawn_craft,
         resources::{Electrolyzer, Resource, ResourceStore, SolarPanel},
@@ -58,6 +58,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
                 surface_tesla: 1e-4,
                 tilt: 0.0,
             }),
+            ancient_field: None,
             density: 1.0,
             mu: SUN_MU,
         },
@@ -312,12 +313,9 @@ fn spawn_body(
     }
     if body.tile_class().is_some() {
         let parent = parent.expect("every body with ground orbits another").id;
-        let induction = Induction {
-            radius_m: body.body_radius * METERS_PER_EARTH_RADIUS,
-            field: OutsideField::around(world, &state, parent),
-        };
+        let magnetics = Magnetics::of(world, &body, &state, parent);
         world
-            .insert(entity, (Survey::unknown(&body, induction), induction))
+            .insert(entity, (Survey::unknown(&body, magnetics), magnetics))
             .expect("body just spawned");
     }
     if let Some(air) = Atmosphere::of(&body) {

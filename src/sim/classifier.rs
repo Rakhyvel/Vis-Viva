@@ -4,7 +4,7 @@ use crate::sim::{
     atmosphere::{rocky, Atmosphere, THINNEST_BAR},
     bodies::{greenhouse_factor, Body},
     geomes::{Geome, GeomeStack, Layer},
-    induction::Induction,
+    magnetics::Magnetics,
     optics::AirColumn,
     sensor::{Band, Instrument, Observations},
 };
@@ -38,7 +38,7 @@ pub struct Survey {
     atmo_hypos: Vec<AtmoHypothesis>,
     /// whether any sensor has read the body yet
     pub read: bool,
-    induction: Induction,
+    magnetics: Magnetics,
 
     /// the geome stacks for the tiles that have been read, and what each instrument reads from them
     model: StackModel,
@@ -51,14 +51,14 @@ pub struct Survey {
 }
 
 impl Survey {
-    pub fn unknown(body: &Body, induction: Induction) -> Self {
+    pub fn unknown(body: &Body, magnetics: Magnetics) -> Self {
         Self::guessing(
             air_guesses(body.equilibrium_temperature(), body.surface_gravity()),
-            induction,
+            magnetics,
         )
     }
 
-    fn guessing(guesses: Vec<AirGuess>, induction: Induction) -> Self {
+    fn guessing(guesses: Vec<AirGuess>, magnetics: Magnetics) -> Self {
         // even prior for all the guesses
         let log_prior = -(guesses.len() as f64).ln();
         Self {
@@ -71,8 +71,8 @@ impl Survey {
                 })
                 .collect(),
             read: false,
-            induction,
-            model: StackModel::new(&Observations::default(), &induction),
+            magnetics,
+            model: StackModel::new(&Observations::default(), &magnetics),
             tile_likelihoods: vec![],
             displayed_air_posterior: vec![],
             next: 0,
@@ -166,7 +166,7 @@ struct StackModel {
 }
 
 impl StackModel {
-    fn new(observations: &Observations, induction: &Induction) -> Self {
+    fn new(observations: &Observations, magnetics: &Magnetics) -> Self {
         let stacks = GeomeStack::all();
         // the signatures that instruments read from each stack
         let signatures: Vec<(Instrument, Vec<Vec<Band>>)> = observations
@@ -174,7 +174,7 @@ impl StackModel {
             .map(|instrument| {
                 let bands = stacks
                     .iter()
-                    .map(|stack| instrument.signature_on(stack, induction))
+                    .map(|stack| instrument.signature_on(stack, magnetics))
                     .collect();
                 (instrument, bands)
             })
@@ -357,7 +357,7 @@ fn refit(observations: &Observations, known: &mut Survey) -> Vec<u32> {
     // a new instrument changes which stacks look alike
     if !known.model.is_built_for(observations) {
         // start the model and every likelihood over
-        known.model = StackModel::new(observations, &known.induction);
+        known.model = StackModel::new(observations, &known.magnetics);
         known.tile_likelihoods.clear();
     }
     known
@@ -538,7 +538,7 @@ mod tests {
     use super::*;
     use crate::sim::{
         geomes::{CrustGeome, MantleGeome, SurfaceGeome},
-        induction::EUROPA,
+        magnetics::{EARTH, EUROPA},
         optics::Infrared,
         sensor::Instrument,
     };
@@ -1016,5 +1016,27 @@ mod tests {
             stack.mantle == MantleGeome::Ocean
         });
         assert!(ocean > 0.99);
+    }
+
+    #[test]
+    fn the_magnetometer_finds_a_continent_from_the_field_its_rock_keeps() {
+        let magnetometer = Instrument::Magnetometer;
+        let continent = GeomeStack {
+            surface: None,
+            crust: CrustGeome::Felsic,
+            mantle: MantleGeome::Rock,
+        };
+        let field: Vec<f64> = magnetometer
+            .signature_on(&continent, &EARTH)
+            .iter()
+            .map(|band| band.mean)
+            .collect();
+        let mut observations = Observations::new(1);
+        observations.add(magnetometer, 0, &field, 10.0 * PASS, 1.0);
+        let model = StackModel::new(&observations, &EARTH);
+        let likelihoods = class_log_likelihoods(&model, &observations, 0, &clear());
+        let stacks = marginalize_air(&likelihoods, &model, &clear());
+        let felsic = share(&stacks, |stack| stack.crust == CrustGeome::Felsic);
+        assert!(felsic > 0.99);
     }
 }

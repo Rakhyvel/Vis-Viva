@@ -147,10 +147,11 @@ impl CrustGeome {
             // Basalt with ordinary iron, like the sea floors of Earth, about 7 km deep
             CrustGeome::Basaltic => rock(
                 &[
-                    (Mineral::Plagioclase, 0.49),
+                    (Mineral::Plagioclase, 0.47),
                     (Mineral::Augite, 0.38),
                     (Mineral::Olivine, 0.10),
                     (Mineral::Ilmenite, 0.03),
+                    (Mineral::Magnetite, 0.02), // (Vine and Matthews 1963)
                 ],
                 7e3,
             ),
@@ -492,6 +493,7 @@ mod tests {
             crustal_metals: 0.3,
             tidal_heating: 0.0,
             magnetic_field: None,
+            ancient_field: None,
             density: 3.3,
             mu: 0.0,
         }
