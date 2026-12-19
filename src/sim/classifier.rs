@@ -109,8 +109,8 @@ impl KnownAtmosphere {
 /// how well each equivalence class of geome stacks explains the readings of one tile, under each air hypo
 #[derive(Clone, Default)]
 struct TileLikelihood {
-    /// the total weight of the tile's readings when this was worked out
-    weight: f64,
+    /// the revision of the tile in `Observations` when this was calculated
+    revision: u64,
     /// log P(readings | class, air), for each air hypothesis and then each class
     class_log_likelihoods: Vec<Vec<f64>>,
     /// log P(readings | air) for each air hypo
@@ -167,9 +167,8 @@ impl StackModel {
         let stacks = GeomeStack::all();
         // the signatures that instruments read from each stack
         let signatures: Vec<(Instrument, Vec<Vec<Band>>)> = observations
-            .0
-            .keys()
-            .map(|&instrument| {
+            .instruments()
+            .map(|instrument| {
                 let bands = stacks
                     .iter()
                     .map(|stack| instrument.signature(stack))
@@ -213,12 +212,12 @@ impl StackModel {
     }
 
     fn is_built_for(&self, observations: &Observations) -> bool {
-        let lengths_match = self.signatures.len() == observations.0.len();
+        let lengths_match = self.signatures.len() == observations.instruments().count();
         // the observations don't contain a strange new instrument
         let instruments_match = self
             .signatures
             .iter()
-            .all(|(instrument, _)| observations.0.contains_key(instrument));
+            .all(|(instrument, _)| observations.of(*instrument).is_some());
 
         lengths_match && instruments_match
     }
@@ -296,7 +295,9 @@ fn log_likelihood(
 
     // process each instrument
     for (instrument, bands) in &model.signatures {
-        let seen = &observations.0[instrument][tile as usize];
+        let seen = &observations
+            .of(*instrument)
+            .expect("model is built for the instruments that read the body")[tile as usize];
         if seen.weight == 0.0 {
             continue;
         }
@@ -356,8 +357,7 @@ fn refit(observations: &Observations, known: &mut KnownAtmosphere) -> Vec<u32> {
     // the most tiles that one update fits
     const MOST_FITS: usize = 64;
 
-    // get the number of msrs from the most prolific instrument
-    let count = observations.0.values().map(Vec::len).max().unwrap_or(0);
+    let num_tiles = observations.tiles();
 
     // a new instrument changes which stacks look alike
     if !known.model.is_built_for(observations) {
@@ -367,18 +367,14 @@ fn refit(observations: &Observations, known: &mut KnownAtmosphere) -> Vec<u32> {
     }
     known
         .tile_likelihoods
-        .resize(count, TileLikelihood::default());
+        .resize(num_tiles, TileLikelihood::default());
 
     let mut changed = vec![];
-    for step in 0..count {
-        let tile = (known.next + step) % count; // pick up at the next tile
-        let weight: f64 = observations
-            .0
-            .values()
-            .map(|tiles| tiles[tile].weight)
-            .sum();
-        if weight == known.tile_likelihoods[tile].weight {
-            continue;
+    for step in 0..num_tiles {
+        let tile = (known.next + step) % num_tiles; // pick up at the next tile
+        let revision = observations.revision(tile);
+        if revision == known.tile_likelihoods[tile].revision {
+            continue; // skip tile that hasn't been re-observed
         }
         let likelihoods =
             class_log_likelihoods(&known.model, observations, tile as u32, &known.atmo_hypos);
@@ -388,11 +384,11 @@ fn refit(observations: &Observations, known: &mut KnownAtmosphere) -> Vec<u32> {
             .map(|logs| log_mean_exp(logs, &known.model.equiv_class))
             .collect();
         fit.class_log_likelihoods = likelihoods;
-        fit.weight = weight;
+        fit.revision = revision;
         changed.push(tile as u32);
         if changed.len() == MOST_FITS {
             // leave it to the next update to start from where this one stopped
-            known.next = (tile + 1) % count;
+            known.next = (tile + 1) % num_tiles;
             break;
         }
     }
@@ -405,7 +401,7 @@ fn update_air(observations: &Observations, known: &mut KnownAtmosphere) -> Vec<u
     let seen: Vec<&TileLikelihood> = known
         .tile_likelihoods
         .iter()
-        .filter(|fit| fit.weight > 0.0)
+        .filter(|fit| fit.revision > 0)
         .collect();
     known.read = !seen.is_empty();
 
@@ -435,17 +431,10 @@ const SAME: f64 = 1e-9;
 pub enum Knowledge {
     /// No sensor has read the tile
     Unmapped,
-    /// The sensors read the tile but cannot see this layer
-    Hidden,
-    /// The geomes that still fit, as stripes whose widths add up to 1
-    Stripes(Vec<Stripe>),
-}
-
-/// One strip of a tile, with no geome for the share of the geomes that get no stripe of their own
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Stripe {
-    pub geome: Option<Geome>,
-    pub width: f64,
+    /// The sensors read the tile, but the readings don't say anything about the layer
+    Unknown,
+    /// The chance of each geome of the layer, adding up to 1
+    Chances(Vec<(Geome, f64)>),
 }
 
 /// Holds what the sensors know about each layer of each tile of a body
@@ -479,8 +468,7 @@ pub fn update_known_geomes(world: &World, body: Entity) {
     let mut known = world
         .get::<&mut KnownGeomes>(body)
         .expect("every body has KnownGeomes");
-    // The stacks, air and prior are the same for every tile
-    // let stacks = Stacks::new(&observations);
+
     let changed = update_air(&observations, &mut air);
     let prior = air.model.prior();
 
@@ -502,10 +490,10 @@ pub fn update_known_geomes(world: &World, body: Entity) {
         changed
     };
 
-    // update the changed tile's stripes
+    // work out what's known about each layer of each changed tile
     for tile in tiles {
         known.0[tile as usize] = match air.tile_likelihoods.get(tile as usize) {
-            Some(fit) if fit.weight > 0.0 => layers(
+            Some(fit) if fit.revision > 0 => layers(
                 &marginalize_air(&fit.class_log_likelihoods, &air.model, &air.atmo_hypos),
                 &prior,
             ),
@@ -518,10 +506,10 @@ fn layers(chances: &[(GeomeStack, f64)], prior: &[(GeomeStack, f64)]) -> [Knowle
     Layer::ALL.map(|layer| {
         let geomes = marginal(chances, layer);
         if is_same(&geomes, &marginal(&prior, layer)) {
-            // reading didn't change prior
-            Knowledge::Hidden
+            // the readings left this layer as it was before any readings
+            Knowledge::Unknown
         } else {
-            Knowledge::Stripes(stripes(geomes))
+            Knowledge::Chances(geomes)
         }
     })
 }
@@ -539,47 +527,6 @@ fn marginal(stacks: &[(GeomeStack, f64)], layer: Layer) -> Vec<(Geome, f64)> {
     out
 }
 
-fn stripes(mut geomes: Vec<(Geome, f64)>) -> Vec<Stripe> {
-    // the smallest share that gets its own stripe
-    const FLOOR: f64 = 0.05;
-    // the most geomes that one tile could name
-    const MOST: usize = 3;
-
-    geomes.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let mut named = geomes
-        .iter()
-        .take(MOST)
-        .take_while(|(_, p)| *p >= FLOOR)
-        .count();
-
-    // A geome that ties with a geome that gets no stripe also gets no stripe
-    while named > 0
-        && geomes
-            .get(named)
-            .is_some_and(|next| geomes[named - 1].1 - next.1 < SAME)
-    {
-        named -= 1;
-    }
-
-    let shown: f64 = geomes[..named].iter().map(|(_, p)| p).sum();
-    let other = 1.0 - shown;
-    let mut out: Vec<Stripe> = geomes[..named]
-        .iter()
-        .map(|&(geome, p)| Stripe {
-            geome: Some(geome),
-            // The named stripes fill the tile when the other geomes have too small a share
-            width: if other < FLOOR { p / shown } else { p },
-        })
-        .collect();
-    if other >= FLOOR {
-        out.push(Stripe {
-            geome: None,
-            width: other,
-        });
-    }
-    out
-}
-
 /// true if two lists give each geome the same probability
 fn is_same(a: &[(Geome, f64)], b: &[(Geome, f64)]) -> bool {
     let each_in = |from: &[(Geome, f64)], to: &[(Geome, f64)]| {
@@ -591,62 +538,15 @@ fn is_same(a: &[(Geome, f64)], b: &[(Geome, f64)]) -> bool {
     each_in(a, b) && each_in(b, a)
 }
 
-/// How much of a body each kind of paint covers, as a part of the whole body
-pub struct Composition {
-    /// Each geome of the layer, with the part where it is only stripe and the part of its stripes on shared tiles
-    pub geomes: Vec<(Geome, f64, f64)>,
-    pub other: f64,
-    pub hidden: f64,
-    pub unmapped: f64,
-}
-
-pub fn composition(known: &KnownGeomes, layer: Layer) -> Composition {
-    let share = 1.0 / known.0.len().max(1) as f64;
-    let mut out = Composition {
-        geomes: layer.geomes().into_iter().map(|g| (g, 0.0, 0.0)).collect(),
-        other: 0.0,
-        hidden: 0.0,
-        unmapped: 0.0,
-    };
-
-    // hey yeah a frickin' BIRD called and it wants its nest back
-    for tile in known.layer(layer) {
-        match tile {
-            Knowledge::Unmapped => out.unmapped += share,
-            Knowledge::Hidden => out.hidden += share,
-            Knowledge::Stripes(stripes) => {
-                let alone = stripes.len() == 1;
-                for stripe in stripes {
-                    let Some(geome) = stripe.geome else {
-                        out.other += stripe.width * share;
-                        continue;
-                    };
-                    let (_, solid, shared) = out
-                        .geomes
-                        .iter_mut()
-                        .find(|(g, _, _)| *g == geome)
-                        .expect("stripes only name geomes of their own layer");
-                    if alone {
-                        *solid += share;
-                    } else {
-                        *shared += stripe.width * share;
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
     use crate::sim::{
         geomes::{CrustGeome, MantleGeome, SurfaceGeome},
-        sensor::{Instrument, TileObservation},
+        sensor::Instrument,
     };
+
+    const IR: Instrument = Instrument::IrSpectrometer;
 
     /// Get the total probability of the stacks that `pick` selects
     fn share(stacks: &[(GeomeStack, f64)], pick: impl Fn(&GeomeStack) -> bool) -> f64 {
@@ -694,11 +594,7 @@ mod tests {
         atmo_hypos: &[AtmoHypothesis],
         prior: &[(GeomeStack, f64)],
     ) -> [Knowledge; 3] {
-        let mapped = observations
-            .0
-            .values()
-            .any(|tiles| tiles[tile as usize].weight > 0.0);
-        if !mapped {
+        if observations.revision(tile as usize) == 0 {
             return Layer::ALL.map(|_| Knowledge::Unmapped);
         }
         layers(&posterior(observations, tile, atmo_hypos), prior)
@@ -706,7 +602,7 @@ mod tests {
 
     #[test]
     fn a_tile_with_no_readings_could_be_any_stack() {
-        let stacks = posterior(&Observations::default(), 0, &clear());
+        let stacks = posterior(&Observations::new(1), 0, &clear());
         let even = 1.0 / stacks.len() as f64;
         assert!(stacks.iter().all(|(_, p)| (p - even).abs() < 1e-12));
     }
@@ -745,113 +641,88 @@ mod tests {
 
     /// Makes the observations of one tile that reads exactly like `stack`, after `passes` passes
     fn reads_like(stack: GeomeStack, passes: f64) -> Observations {
-        let mean = Instrument::IrSpectrometer
-            .signature(&stack)
-            .iter()
-            .map(|band| band.mean)
-            .collect();
-        let tile = TileObservation {
-            mean,
-            weight: passes * PASS,
-            airmass: 2.0,
-        };
-        Observations(HashMap::from([(Instrument::IrSpectrometer, vec![tile])]))
+        let mut observations = Observations::new(1);
+        observations.add(IR, 0, &ground(stack), passes * PASS, 2.0);
+        observations
     }
 
-    fn stripes_of(knowledge: &Knowledge) -> &[Stripe] {
+    /// Gives what the IR spectrometer reads from `stack` with no air and no noise
+    fn ground(stack: GeomeStack) -> Vec<f64> {
+        IR.signature(&stack).iter().map(|band| band.mean).collect()
+    }
+
+    /// Gives the chance of each geome, from the knowledge of a layer that the readings say something about
+    fn chances_of(knowledge: &Knowledge) -> &[(Geome, f64)] {
         match knowledge {
-            Knowledge::Stripes(stripes) => stripes,
-            other => panic!("expected stripes, got {other:?}"),
+            Knowledge::Chances(chances) => chances,
+            other => panic!("expected chances, got {other:?}"),
         }
+    }
+
+    /// Gives the chance of `geome` in a list of chances
+    fn chance(chances: &[(Geome, f64)], geome: Geome) -> f64 {
+        chances
+            .iter()
+            .find(|(g, _)| *g == geome)
+            .expect("every geome of the layer has a chance")
+            .1
+    }
+
+    /// Gives what the sensors know about each layer of the one tile of `observations`
+    fn knowledge(observations: &Observations) -> [Knowledge; 3] {
+        let prior = posterior(&Observations::new(1), 0, &clear());
+        tile_knowledge(observations, 0, &clear(), &prior)
     }
 
     #[test]
     fn a_tile_with_no_readings_is_unmapped_in_every_layer() {
-        let knowledge = tile_knowledge(
-            &Observations::default(),
-            0,
-            &clear(),
-            &posterior(&Observations::default(), 0, &clear()),
-        );
+        let knowledge = knowledge(&Observations::new(1));
         assert!(knowledge.iter().all(|k| *k == Knowledge::Unmapped));
     }
 
     #[test]
-    fn one_pass_over_fresh_mare_gives_a_wide_mafic_stripe_and_a_thin_basaltic_one() {
-        let [_, crust, _] = tile_knowledge(
-            &fresh_mare(1.0),
-            0,
-            &clear(),
-            &posterior(&Observations::default(), 0, &clear()),
-        );
-        let stripes = stripes_of(&crust);
-        assert_eq!(stripes.len(), 2);
-        assert_eq!(stripes[0].geome, Some(Geome::Crust(CrustGeome::Mafic)));
-        assert_eq!(stripes[1].geome, Some(Geome::Crust(CrustGeome::Basaltic)));
-        assert!(stripes[0].width > stripes[1].width);
-        assert!((stripes[0].width + stripes[1].width - 1.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn enough_passes_over_fresh_mare_make_its_crust_solid_mafic() {
-        let [_, crust, _] = tile_knowledge(
-            &fresh_mare(100.0),
-            0,
-            &clear(),
-            &posterior(&Observations::default(), 0, &clear()),
-        );
-        assert_eq!(
-            stripes_of(&crust),
-            [Stripe {
-                geome: Some(Geome::Crust(CrustGeome::Mafic)),
-                width: 1.0,
-            }]
-        );
+    fn one_pass_over_fresh_mare_makes_mafic_the_likeliest_crust_and_basaltic_the_next() {
+        let [_, crust, _] = knowledge(&fresh_mare(1.0));
+        let mut chances = chances_of(&crust).to_vec();
+        chances.sort_by(|a, b| b.1.total_cmp(&a.1));
+        assert_eq!(chances[0].0, Geome::Crust(CrustGeome::Mafic));
+        assert_eq!(chances[1].0, Geome::Crust(CrustGeome::Basaltic));
+        let total: f64 = chances.iter().map(|(_, p)| p).sum();
+        assert!((total - 1.0).abs() < 1e-9);
     }
 
     #[test]
     fn bare_crust_and_fresh_ejecta_look_alike_so_each_gets_half_the_surface() {
-        let [surface, _, _] = tile_knowledge(
-            &fresh_mare(10.0),
-            0,
-            &clear(),
-            &posterior(&Observations::default(), 0, &clear()),
-        );
-        let stripes = stripes_of(&surface);
-        assert_eq!(stripes.len(), 2);
-        assert!(stripes
-            .iter()
-            .all(|stripe| (stripe.width - 0.5).abs() < 1e-9));
+        let [surface, _, _] = knowledge(&fresh_mare(10.0));
+        let chances = chances_of(&surface);
+        assert!((chance(chances, Geome::Surface(None)) - 0.5).abs() < 1e-9);
+        let ejecta = Geome::Surface(Some(SurfaceGeome::ImpactEjecta));
+        assert!((chance(chances, ejecta) - 0.5).abs() < 1e-9);
     }
 
     #[test]
-    fn the_mantle_is_hidden_from_the_ir_spectrometer() {
-        let [_, _, mantle] = tile_knowledge(
-            &fresh_mare(10.0),
-            0,
-            &clear(),
-            &posterior(&Observations::default(), 0, &clear()),
-        );
-        assert_eq!(mantle, Knowledge::Hidden);
+    fn the_mantle_is_unknown_to_the_ir_spectrometer() {
+        let [_, _, mantle] = knowledge(&fresh_mare(10.0));
+        assert_eq!(mantle, Knowledge::Unknown);
     }
 
     #[test]
-    fn frost_names_an_ice_crust_and_leaves_the_rest_unnamed() {
+    fn frost_makes_ice_the_likeliest_crust_and_leaves_the_other_crusts_tied() {
         let frost = GeomeStack {
             surface: Some(SurfaceGeome::WaterIce),
             crust: CrustGeome::Mafic,
             mantle: MantleGeome::Rock,
         };
-        let [_, crust, _] = tile_knowledge(
-            &reads_like(frost, 10.0),
-            0,
-            &clear(),
-            &posterior(&Observations::default(), 0, &clear()),
-        );
-        let stripes = stripes_of(&crust);
-        assert_eq!(stripes.len(), 2);
-        assert_eq!(stripes[0].geome, Some(Geome::Crust(CrustGeome::Ice)));
-        assert_eq!(stripes[1].geome, None);
+        let [_, crust, _] = knowledge(&reads_like(frost, 10.0));
+        let chances = chances_of(&crust);
+        let ice = chance(chances, Geome::Crust(CrustGeome::Ice));
+        let others: Vec<f64> = chances
+            .iter()
+            .filter(|(g, _)| *g != Geome::Crust(CrustGeome::Ice))
+            .map(|(_, p)| *p)
+            .collect();
+        assert!(others.iter().all(|p| *p < ice));
+        assert!(others.iter().all(|p| (p - others[0]).abs() < 1e-9));
     }
 
     #[test]
@@ -861,18 +732,18 @@ mod tests {
         let body = world.spawn((fresh_mare(10.0), KnownGeomes::unmapped(1), air));
         update_known_geomes(&world, body);
         let known = world.get::<&KnownGeomes>(body).unwrap();
-        assert!(matches!(known.0[0][1], Knowledge::Stripes(_)));
-        assert_eq!(known.0[0][2], Knowledge::Hidden);
+        assert!(matches!(known.0[0][1], Knowledge::Chances(_)));
+        assert_eq!(known.0[0][2], Knowledge::Unknown);
     }
 
     #[test]
     fn a_layer_of_known_geomes_is_that_slot_of_every_tile() {
         let known = KnownGeomes(vec![
-            [Knowledge::Unmapped, Knowledge::Hidden, Knowledge::Unmapped],
-            [Knowledge::Hidden, Knowledge::Unmapped, Knowledge::Unmapped],
+            [Knowledge::Unmapped, Knowledge::Unknown, Knowledge::Unmapped],
+            [Knowledge::Unknown, Knowledge::Unmapped, Knowledge::Unmapped],
         ]);
         let crust: Vec<&Knowledge> = known.layer(Layer::Crust).collect();
-        assert_eq!(crust, [&Knowledge::Hidden, &Knowledge::Unmapped]);
+        assert_eq!(crust, [&Knowledge::Unknown, &Knowledge::Unmapped]);
     }
 
     fn stack(surface: Option<SurfaceGeome>, crust: CrustGeome) -> GeomeStack {
@@ -883,24 +754,14 @@ mod tests {
         }
     }
 
-    /// Makes the observations of tiles that each read exactly like their stack seen through `air`, at their own airmass
+    /// Make the observations of tiles that each read exactly like their stack seen through `air`, at their own airmass
     fn read_through(air: &Infrared, tiles: &[(GeomeStack, f64)]) -> Observations {
-        let tiles = tiles
-            .iter()
-            .map(|&(stack, airmass)| {
-                let ground: Vec<f64> = Instrument::IrSpectrometer
-                    .signature(&stack)
-                    .iter()
-                    .map(|band| band.mean)
-                    .collect();
-                TileObservation {
-                    mean: air.through(&ground, airmass),
-                    weight: 10.0 * PASS,
-                    airmass,
-                }
-            })
-            .collect();
-        Observations(HashMap::from([(Instrument::IrSpectrometer, tiles)]))
+        let mut observations = Observations::new(tiles.len());
+        for (tile, &(stack, airmass)) in tiles.iter().enumerate() {
+            let reading = air.through(&ground(stack), airmass);
+            observations.add(IR, tile as u32, &reading, 10.0 * PASS, airmass);
+        }
+        observations
     }
 
     /// Gets four kinds of ground, each read at four angles, with fresh mare straight down first
@@ -974,20 +835,13 @@ mod tests {
 
     #[test]
     fn working_out_only_the_tiles_with_new_readings_matches_working_out_every_tile() {
-        let ground = [
-            (
-                stack(Some(SurfaceGeome::ImpactEjecta), CrustGeome::Mafic),
-                2.0,
-            ),
-            (
-                stack(Some(SurfaceGeome::Regolith), CrustGeome::Basaltic),
-                2.0,
-            ),
-        ];
-        // a body whose first tile has `first` passes over it
+        let mare = stack(Some(SurfaceGeome::ImpactEjecta), CrustGeome::Mafic);
+        let dust = stack(Some(SurfaceGeome::Regolith), CrustGeome::Basaltic);
+        // a body whose first tile has `first` passes over it, and whose second has 10
         let body_with = |first: f64| {
-            let mut observations = read_through(&Infrared::CLEAR, &ground);
-            observations.0.get_mut(&Instrument::IrSpectrometer).unwrap()[0].weight = first * PASS;
+            let mut observations = Observations::new(2);
+            observations.add(IR, 0, &ground(mare), first * PASS, 2.0);
+            observations.add(IR, 1, &ground(dust), 10.0 * PASS, 2.0);
             let air = KnownAtmosphere::guessing(vec![clear()[0].guess]);
             (observations, KnownGeomes::unmapped(2), air)
         };
@@ -996,18 +850,27 @@ mod tests {
         update_known_geomes(&world, body);
         let known = |world: &World, entity| world.get::<&KnownGeomes>(entity).unwrap().0.clone();
         let once = known(&world, body);
+        // 99 more passes over the first tile, which read the same, bring it to 100 in all
         world
             .get::<&mut Observations>(body)
             .unwrap()
-            .0
-            .get_mut(&Instrument::IrSpectrometer)
-            .unwrap()[0]
-            .weight = 100.0 * PASS;
+            .add(IR, 0, &ground(mare), 99.0 * PASS, 2.0);
         update_known_geomes(&world, body);
         let fresh = world.spawn(body_with(100.0));
         update_known_geomes(&world, fresh);
         assert_ne!(known(&world, body), once);
         assert_eq!(known(&world, body), known(&world, fresh));
+    }
+
+    #[test]
+    fn only_a_tile_with_a_new_reading_is_worked_out_again() {
+        let mare = stack(Some(SurfaceGeome::ImpactEjecta), CrustGeome::Mafic);
+        let mut observations = read_through(&Infrared::CLEAR, &[(mare, 2.0), (mare, 2.0)]);
+        let mut known = KnownAtmosphere::guessing(vec![clear()[0].guess]);
+        assert_eq!(update_air(&observations, &mut known), [0, 1]);
+        assert!(update_air(&observations, &mut known).is_empty());
+        observations.add(IR, 1, &ground(mare), PASS, 2.0);
+        assert_eq!(update_air(&observations, &mut known), [1]);
     }
 
     #[test]

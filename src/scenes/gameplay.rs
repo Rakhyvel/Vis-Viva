@@ -19,7 +19,11 @@ use crate::{
         footer::{Footer, FooterView, TurnMessages},
         game_over::GameOverUi,
         maneuver::ManeuverModal,
-        panel::{self, geology::GeologyView, panel_structure_bits, CommandMessages, PanelCtx},
+        panel::{
+            self,
+            geology::{GeologyView, LayoutKey},
+            panel_structure_bits, CommandMessages, PanelCtx,
+        },
         timeline::{self, dock_failure_mark},
         transfer::{TransferResult, TransferUi},
         Binding,
@@ -63,7 +67,7 @@ pub struct Gameplay {
 
     footer: Footer,
     gui: Anchor<CommandMessages>,
-    gui_built_for: Option<(Entity, u32, u64, u64, (Layer, Option<Geome>))>, // TODO: This isn't good
+    gui_built_for: Option<(Entity, u32, u64, u64, LayoutKey)>, // TODO: This isn't good
     gui_bindings: Vec<Binding>,
     fabricator_ui: FabricatorUi,
     maneuver_ui: ManeuverModal,
@@ -366,7 +370,7 @@ impl Gameplay {
         }
     }
 
-    fn gui_structure_key(&self) -> Option<(Entity, u32, u64, u64, (Layer, Option<Geome>))> {
+    fn gui_structure_key(&self) -> Option<(Entity, u32, u64, u64, LayoutKey)> {
         let sel = self.selection.selected_entity()?;
         let gen = self
             .sim
@@ -380,7 +384,7 @@ impl Gameplay {
             gen,
             self.sim.events().version(),
             panel_structure_bits(self.sim.world()),
-            self.geology.layout_key(),
+            self.geology.layout_key(self.sim.world(), sel),
         ))
     }
 

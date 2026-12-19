@@ -15,9 +15,9 @@ use crate::{
         panel::{CommandMessages, PanelCtx},
         Binding, Section,
     },
-    render::geology::{overlay_color, FADED, HIDDEN, OTHER},
+    render::geology::{composition, overlay_color, Composition, FADED, OTHER, UNKNOWN},
     sim::{
-        classifier::{composition, KnownGeomes},
+        classifier::KnownGeomes,
         geomes::{Geome, Layer},
     },
 };
@@ -44,9 +44,34 @@ impl GeologyView {
     }
 
     /// Get the parts of the view that change what the panel holds
-    pub fn layout_key(&self) -> (Layer, Option<Geome>) {
-        (self.layer, self.isolated)
+    pub fn layout_key(&self, world: &World, selected: Entity) -> LayoutKey {
+        // only bodies have KnownGeomes, so anything else has no legend rows
+        let rows = world.get::<&KnownGeomes>(selected).map_or(vec![], |known| {
+            legend_geomes(&composition(&known, self.layer), self.isolated)
+        });
+        LayoutKey {
+            layer: self.layer,
+            isolated: self.isolated,
+            rows,
+        }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutKey {
+    layer: Layer,
+    isolated: Option<Geome>,
+    /// The geomes that have a row in the legend
+    rows: Vec<Geome>,
+}
+
+fn legend_geomes(parts: &Composition, isolated: Option<Geome>) -> Vec<Geome> {
+    parts
+        .geomes
+        .iter()
+        .filter(|&&(geome, solid, shared)| solid + shared > 0.0 || isolated == Some(geome))
+        .map(|&(geome, _, _)| geome)
+        .collect()
 }
 
 pub(super) fn geology_section(ctx: &PanelCtx, body: Entity) -> Section {
@@ -95,8 +120,12 @@ pub(super) fn geology_section(ctx: &PanelCtx, body: Entity) -> Section {
     );
 
     let isolated = ctx.geology.isolated;
-    let geomes: Vec<_> = layer
-        .geomes()
+    let known = ctx
+        .world
+        .get::<&KnownGeomes>(body)
+        .expect("every body has KnownGeomes");
+    let rows = legend_geomes(&composition(&known, layer), isolated);
+    let geomes: Vec<_> = rows
         .into_iter()
         .map(|geome| {
             let color = panel_color(overlay_color(geome));
@@ -106,16 +135,20 @@ pub(super) fn geology_section(ctx: &PanelCtx, body: Entity) -> Section {
             } else {
                 color
             };
-            legend_row(isolate_button(ctx, geome), color, bar, &mut out)
+            (
+                geome,
+                legend_row(isolate_button(ctx, geome), color, bar, &mut out),
+            )
         })
         .collect();
+
     let other_color = panel_color(OTHER);
     let other = legend_row(plain_name(ctx, "Other"), other_color, other_color, &mut out);
-    let hidden_color = panel_color(HIDDEN[0]);
-    let hidden = legend_row(
-        plain_name(ctx, "Hidden"),
-        hidden_color,
-        hidden_color,
+    let unknown_color = panel_color(UNKNOWN[0]);
+    let unknown = legend_row(
+        plain_name(ctx, "Unknown"),
+        unknown_color,
+        unknown_color,
         &mut out,
     );
     let unmapped = legend_row(
@@ -131,14 +164,19 @@ pub(super) fn geology_section(ctx: &PanelCtx, body: Entity) -> Section {
                 .get::<&KnownGeomes>(body)
                 .expect("every body has KnownGeomes");
             let parts = composition(&known, layer);
-            for (&(_, solid, shared), (solid_part, striped_part)) in
-                parts.geomes.iter().zip(&geomes)
-            {
+            // look each row up by its geome, since the rows hold only some of the geomes of the layer
+            for (geome, (solid_part, striped_part)) in &geomes {
+                let &(_, solid, shared) = parts
+                    .geomes
+                    .iter()
+                    .find(|(g, _, _)| g == geome)
+                    .expect("the composition holds every geome of the layer");
                 solid_part.set(solid as f32);
                 striped_part.set(shared as f32);
             }
             other.1.set(parts.other as f32);
-            hidden.1.set(parts.hidden as f32);
+            unknown.1.set(parts.unknown as f32);
+
             unmapped.0.set(parts.unmapped as f32);
         }));
 

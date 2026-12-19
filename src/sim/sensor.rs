@@ -96,7 +96,56 @@ impl TileObservation {
 
 /// Holds what each instrument has measured on each tile of a body
 #[derive(Default)]
-pub struct Observations(pub HashMap<Instrument, Vec<TileObservation>>);
+pub struct Observations {
+    /// the tile readings of each instrument
+    readings: HashMap<Instrument, Vec<TileObservation>>,
+    /// how many readings each tile has had from any instrument
+    revisions: Vec<u64>,
+}
+
+impl Observations {
+    pub fn new(tiles: usize) -> Self {
+        Self {
+            readings: HashMap::new(),
+            revisions: vec![0; tiles],
+        }
+    }
+
+    pub fn tiles(&self) -> usize {
+        self.revisions.len()
+    }
+
+    pub fn instruments(&self) -> impl Iterator<Item = Instrument> + '_ {
+        self.readings.keys().copied()
+    }
+
+    /// Get the readings of `instrument`
+    pub fn of(&self, instrument: Instrument) -> Option<&[TileObservation]> {
+        self.readings.get(&instrument).map(Vec::as_slice)
+    }
+
+    pub fn revision(&self, tile: usize) -> u64 {
+        self.revisions[tile]
+    }
+
+    pub fn add(
+        &mut self,
+        instrument: Instrument,
+        tile: u32,
+        reading: &[f64],
+        weight: f64,
+        airmass: f64,
+    ) {
+        assert!(weight > 0.0, "readings have to have some sigma");
+
+        let tiles = self.revisions.len();
+        self.readings
+            .entry(instrument)
+            .or_insert_with(|| vec![TileObservation::default(); tiles])[tile as usize]
+            .add(reading, weight, airmass);
+        self.revisions[tile as usize] += 1
+    }
+}
 
 /// A module that measures the body below its craft
 pub struct Sensor {
@@ -314,10 +363,6 @@ fn observe(
     let mut observations = world
         .get::<&mut Observations>(body)
         .expect("every body has Observations");
-    let tiles = observations
-        .0
-        .entry(instrument)
-        .or_insert_with(|| vec![TileObservation::default(); geomes.0.len()]);
     for (tile, (light, paths)) in footprint {
         let stack = &geomes.0[tile as usize];
         // A full sample would see the whole footprint from straight above, with the sun right behind the sensor
@@ -331,7 +376,7 @@ fn observe(
             airmass: paths / light,
         };
         let z = reading(instrument, body, tile, stack, weight, path, rng);
-        tiles[tile as usize].add(&z, weight, path.airmass);
+        observations.add(instrument, tile, &z, weight, path.airmass);
     }
 }
 
@@ -345,8 +390,7 @@ pub fn tiles_seen(world: &World, body: Entity, instrument: Instrument) -> (usize
     let seen = world
         .get::<&Observations>(body)
         .expect("every body has Observations")
-        .0
-        .get(&instrument)
+        .of(instrument)
         .map_or(0, |weights| {
             weights.iter().filter(|&w| w.weight > 0.0).count()
         });
@@ -551,8 +595,7 @@ mod tests {
         world
             .get::<&Observations>(body)
             .unwrap()
-            .0
-            .get(&Instrument::IrSpectrometer)
+            .of(Instrument::IrSpectrometer)
             .map_or(0.0, |tiles| tiles.iter().map(|tile| tile.weight).sum())
     }
 
@@ -650,7 +693,12 @@ mod tests {
         let (world, _, body) = orbiting(0.0);
         ten_cadences(&world);
         let observations = world.get::<&Observations>(body).unwrap();
-        for tile in observations.0[&IR].iter().filter(|tile| tile.weight > 0.0) {
+        for tile in observations
+            .of(IR)
+            .unwrap()
+            .iter()
+            .filter(|tile| tile.weight > 0.0)
+        {
             assert_eq!(tile.mean.len(), 3);
             assert!(tile.airmass >= 2.0);
         }
@@ -709,7 +757,11 @@ mod tests {
         world.get::<&mut WorldPosition>(body).unwrap().pos = vec3(EARTH_RADII_PER_AU, 0.0, 0.0);
         ten_cadences(&world);
         let observations = world.get::<&Observations>(body).unwrap();
-        assert!(observations.0[&IR].iter().all(|tile| tile.mean.is_empty()));
+        assert!(observations
+            .of(IR)
+            .unwrap()
+            .iter()
+            .all(|tile| tile.mean.is_empty()));
     }
 
     /// Gets the geometry at the middle and near the edge of a far body, with the sun toward `sun`
@@ -784,7 +836,7 @@ mod tests {
         }];
         observe(&world, body, IR, &pixels, &mut StdRng::seed_from_u64(0));
         assert_eq!(
-            world.get::<&Observations>(body).unwrap().0[&IR][0].weight,
+            world.get::<&Observations>(body).unwrap().of(IR).unwrap()[0].weight,
             1.0
         );
     }
@@ -832,5 +884,15 @@ mod tests {
             cos_phase: 0.0,
         };
         assert_eq!(airmass(grazing), 11.0);
+    }
+
+    #[test]
+    fn each_reading_counts_up_the_revision_of_its_tile_and_no_other() {
+        let mut observations = Observations::new(2);
+        observations.add(IR, 1, &[0.1, 0.2, 0.3], 0.5, 2.0);
+        observations.add(IR, 1, &[0.1, 0.2, 0.3], 0.5, 2.0);
+        assert_eq!(observations.revision(0), 0);
+        assert_eq!(observations.revision(1), 2);
+        assert_eq!(observations.of(IR).unwrap()[1].weight, 1.0);
     }
 }

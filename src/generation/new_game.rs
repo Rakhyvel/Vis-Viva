@@ -279,6 +279,7 @@ fn spawn_body(
         .unwrap_or_default();
     let tile_map = TileMap::new(tiles);
     let known_geomes = KnownGeomes::unmapped(tile_map.tris.len());
+    let observations = Observations::new(tile_map.tris.len());
     let true_geomes = geomes::assign(&body, &tile_map, rng);
 
     let entity = world.spawn((
@@ -295,7 +296,7 @@ fn spawn_body(
         tile_map,
         true_geomes,
         known_geomes,
-        Observations::default(),
+        observations,
     ));
     if let Some(parent) = parent {
         world.insert_one(entity, parent).unwrap()

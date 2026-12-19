@@ -16,12 +16,19 @@ use crate::sim::{
     geomes::{CrustGeome, Geome, Layer, MantleGeome, SurfaceGeome},
 };
 
-/// The most stripes a tile can have
-const MAX_STRIPES: usize = 4;
+/// The smallest chance that gets a stripe of its own
+const FLOOR: f64 = 0.05;
+/// The most geomes that one tile names with a stripe each
+const MOST: usize = 3;
+/// The largest difference between two chances that counts as a tie
+const TIE: f64 = 1e-9;
+/// The most stripes a tile can have, which is the named geomes and one stripe for the rest
+const MAX_STRIPES: usize = MOST + 1;
 /// The color of the no-geomes stripes
 pub const OTHER: [u8; 3] = [0x76, 0x76, 0x76];
-/// The colors for a hidden layer the sensor can't see
-pub const HIDDEN: [[u8; 3]; 2] = [[0x44, 0x44, 0x44], [0x1a, 0x1a, 0x1a]];
+/// The colors of the hatch on a layer that the readings say nothing about
+pub const UNKNOWN: [[u8; 3]; 2] = [[0x44, 0x44, 0x44], [0x1a, 0x1a, 0x1a]];
+
 /// The color of the stripes of geomes other than the isolated one
 pub const FADED: [u8; 3] = [0x2a, 0x2a, 0x2a];
 
@@ -35,6 +42,105 @@ pub struct GeologyTarget {
     pub layer: Layer,
     /// The one geome that keeps its color, or None to color every geome
     pub isolated: Option<Geome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Stripe {
+    geome: Option<Geome>,
+    width: f64,
+}
+
+/// Get the stripes given the geome chances
+fn stripes(chances: &[(Geome, f64)]) -> Vec<Stripe> {
+    // Sort the geomes from likeliest to least likely
+    let mut geomes = chances.to_vec();
+    geomes.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    // Name the likeliest geomes, stopping at MOST or at the first one below FLOOR
+    let mut named = geomes
+        .iter()
+        .take(MOST)
+        .take_while(|(_, p)| *p >= FLOOR)
+        .count();
+
+    // A geome that ties with a geome left out is left out too
+    while named > 0
+        && geomes
+            .get(named)
+            .is_some_and(|next| geomes[named - 1].1 - next.1 < TIE)
+    {
+        named -= 1;
+    }
+
+    // Give each named geome a stripe, and the rest one grey stripe if it is wide enough to see
+    let shown: f64 = geomes[..named].iter().map(|(_, p)| p).sum();
+    let other = 1.0 - shown;
+    let mut out: Vec<Stripe> = geomes[..named]
+        .iter()
+        .map(|&(geome, p)| Stripe {
+            geome: Some(geome),
+            width: if other < FLOOR { p / shown } else { p },
+        })
+        .collect();
+    if other >= FLOOR {
+        out.push(Stripe {
+            geome: None,
+            width: other,
+        });
+    }
+    out
+}
+
+pub struct Composition {
+    pub geomes: Vec<(Geome, f64, f64)>,
+    pub other: f64,
+    pub unknown: f64,
+    pub unmapped: f64,
+}
+
+/// Get how much of the body each color of the overlay covers on `layer`
+pub fn composition(known: &KnownGeomes, layer: Layer) -> Composition {
+    let share = 1.0 / known.0.len().max(1) as f64;
+    let mut out = Composition {
+        geomes: layer.geomes().into_iter().map(|g| (g, 0.0, 0.0)).collect(),
+        other: 0.0,
+        unknown: 0.0,
+        unmapped: 0.0,
+    };
+
+    // hey yeah a frickin' BIRD called and it wants its nest back
+    for tile in known.layer(layer) {
+        let chances = match tile {
+            Knowledge::Unmapped => {
+                out.unmapped += share;
+                continue;
+            }
+            Knowledge::Unknown => {
+                out.unknown += share;
+                continue;
+            }
+            Knowledge::Chances(chances) => chances,
+        };
+        let stripes = stripes(chances);
+        let alone = stripes.len() == 1;
+        for stripe in stripes {
+            let Some(geome) = stripe.geome else {
+                out.other += stripe.width * share;
+                continue;
+            };
+            let (_, solid, shared) = out
+                .geomes
+                .iter_mut()
+                .find(|(g, _, _)| *g == geome)
+                .expect("stripes only name geomes of their own layer");
+            if alone {
+                *solid += share;
+            } else {
+                *shared += stripe.width * share;
+            }
+        }
+    }
+    out
 }
 
 /// Get the color of a stripe of `geome`, where no geome means the share of the geomes that get no stripe
@@ -79,8 +185,8 @@ fn stripe_texels(knowledge: &[Knowledge], isolated: Option<Geome>) -> Vec<u8> {
     for (tile, layer) in knowledge.iter().enumerate() {
         let stripes: Vec<([u8; 3], f64)> = match layer {
             Knowledge::Unmapped => vec![],
-            Knowledge::Hidden => HIDDEN.iter().map(|&color| (color, 0.5)).collect(),
-            Knowledge::Stripes(stripes) => stripes
+            Knowledge::Unknown => UNKNOWN.iter().map(|&color| (color, 0.5)).collect(),
+            Knowledge::Chances(chances) => stripes(chances)
                 .iter()
                 .map(|stripe| (stripe_color(stripe.geome, isolated), stripe.width))
                 .collect(),
@@ -176,42 +282,110 @@ impl GeologyOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::classifier::Stripe;
+
+    const MAFIC: Geome = Geome::Crust(CrustGeome::Mafic);
+    const BASALTIC: Geome = Geome::Crust(CrustGeome::Basaltic);
+    const ICE: Geome = Geome::Crust(CrustGeome::Ice);
+    const SILICATE: Geome = Geome::Crust(CrustGeome::Silicate);
+    const ANORTHOSITIC: Geome = Geome::Crust(CrustGeome::Anorthositic);
 
     fn texel(bytes: &[u8], tiles: usize, tile: usize, row: usize) -> [u8; 4] {
         let i = (row * tiles + tile) * 4;
         bytes[i..i + 4].try_into().unwrap()
     }
 
+    /// Gives chances where mafic has three quarters, and the other four crusts tie for the rest
+    fn mostly_mafic() -> Vec<(Geome, f64)> {
+        vec![
+            (MAFIC, 0.75),
+            (BASALTIC, 0.0625),
+            (ICE, 0.0625),
+            (SILICATE, 0.0625),
+            (ANORTHOSITIC, 0.0625),
+        ]
+    }
+
     #[test]
     fn each_stripe_of_a_tile_goes_in_its_own_row_with_its_width_in_alpha() {
-        let mafic = Geome::Crust(CrustGeome::Mafic);
-        let knowledge = [
-            Knowledge::Unmapped,
-            Knowledge::Stripes(vec![
+        let knowledge = [Knowledge::Unmapped, Knowledge::Chances(mostly_mafic())];
+        let bytes = stripe_texels(&knowledge, None);
+        assert_eq!(texel(&bytes, 2, 0, 0)[3], 0);
+        let [r, g, b, a] = texel(&bytes, 2, 1, 0);
+        assert_eq!(([r, g, b], a), (overlay_color(MAFIC), 191));
+        assert_eq!(texel(&bytes, 2, 1, 1), [OTHER[0], OTHER[1], OTHER[2], 64]);
+        assert_eq!(texel(&bytes, 2, 1, 2)[3], 0);
+    }
+
+    #[test]
+    fn an_unknown_layer_is_a_hatch_of_two_greys() {
+        let bytes = stripe_texels(&[Knowledge::Unknown], None);
+        assert_eq!(texel(&bytes, 1, 0, 0)[..3], UNKNOWN[0]);
+        assert_eq!(texel(&bytes, 1, 0, 1)[..3], UNKNOWN[1]);
+    }
+
+    #[test]
+    fn geomes_that_tie_with_a_geome_left_out_are_left_out_too() {
+        assert_eq!(
+            stripes(&mostly_mafic()),
+            [
                 Stripe {
-                    geome: Some(mafic),
+                    geome: Some(MAFIC),
                     width: 0.75,
                 },
                 Stripe {
                     geome: None,
                     width: 0.25,
                 },
-            ]),
-        ];
-        let bytes = stripe_texels(&knowledge, None);
-        assert_eq!(texel(&bytes, 2, 0, 0)[3], 0);
-        let [r, g, b, a] = texel(&bytes, 2, 1, 0);
-        assert_eq!(([r, g, b], a), (overlay_color(mafic), 191));
-        assert_eq!(texel(&bytes, 2, 1, 1), [OTHER[0], OTHER[1], OTHER[2], 64]);
-        assert_eq!(texel(&bytes, 2, 1, 2)[3], 0);
+            ]
+        );
     }
 
     #[test]
-    fn a_hidden_layer_is_a_hatch_of_two_greys() {
-        let bytes = stripe_texels(&[Knowledge::Hidden], None);
-        assert_eq!(texel(&bytes, 1, 0, 0)[..3], HIDDEN[0]);
-        assert_eq!(texel(&bytes, 1, 0, 1)[..3], HIDDEN[1]);
+    fn a_geome_with_almost_every_chance_fills_the_tile() {
+        let chances = [(MAFIC, 0.98), (BASALTIC, 0.02)];
+        assert_eq!(
+            stripes(&chances),
+            [Stripe {
+                geome: Some(MAFIC),
+                width: 1.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn geomes_too_unlikely_for_a_stripe_share_one_grey_stripe() {
+        let chances = [
+            (MAFIC, 0.7),
+            (BASALTIC, 0.2),
+            (ICE, 0.04),
+            (SILICATE, 0.03),
+            (ANORTHOSITIC, 0.03),
+        ];
+        let out = stripes(&chances);
+        let geomes: Vec<Option<Geome>> = out.iter().map(|stripe| stripe.geome).collect();
+        assert_eq!(geomes, [Some(MAFIC), Some(BASALTIC), None]);
+        assert!((out[2].width - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_legend_counts_a_tile_with_one_stripe_as_solid_and_splits_a_shared_tile() {
+        let known = KnownGeomes(vec![
+            [
+                Knowledge::Unmapped,
+                Knowledge::Chances(vec![(MAFIC, 1.0)]),
+                Knowledge::Unknown,
+            ],
+            [
+                Knowledge::Unmapped,
+                Knowledge::Chances(mostly_mafic()),
+                Knowledge::Unknown,
+            ],
+        ]);
+        let parts = composition(&known, Layer::Crust);
+        let (_, solid, shared) = parts.geomes.iter().find(|(g, _, _)| *g == MAFIC).unwrap();
+        assert_eq!((*solid, *shared), (0.5, 0.375));
+        assert_eq!(parts.other, 0.125);
+        assert_eq!(composition(&known, Layer::Mantle).unknown, 1.0);
     }
 
     #[test]
@@ -235,25 +409,15 @@ mod tests {
 
     #[test]
     fn isolating_a_geome_fades_the_other_named_stripes_but_not_the_unnamed_share() {
-        let mafic = Geome::Crust(CrustGeome::Mafic);
-        let basaltic = Geome::Crust(CrustGeome::Basaltic);
-        let knowledge = [Knowledge::Stripes(vec![
-            Stripe {
-                geome: Some(mafic),
-                width: 0.5,
-            },
-            Stripe {
-                geome: Some(basaltic),
-                width: 0.25,
-            },
-            Stripe {
-                geome: None,
-                width: 0.25,
-            },
-        ])];
-        let bytes = stripe_texels(&knowledge, Some(basaltic));
+        let chances = vec![
+            (MAFIC, 0.5),
+            (BASALTIC, 0.25),
+            (ICE, 0.125),
+            (SILICATE, 0.125),
+        ];
+        let bytes = stripe_texels(&[Knowledge::Chances(chances)], Some(BASALTIC));
         assert_eq!(texel(&bytes, 1, 0, 0)[..3], FADED);
-        assert_eq!(texel(&bytes, 1, 0, 1)[..3], overlay_color(basaltic));
+        assert_eq!(texel(&bytes, 1, 0, 1)[..3], overlay_color(BASALTIC));
         assert_eq!(texel(&bytes, 1, 0, 2)[..3], OTHER);
     }
 }
