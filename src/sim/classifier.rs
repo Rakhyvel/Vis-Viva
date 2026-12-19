@@ -769,7 +769,7 @@ mod tests {
         let kinds = [
             stack(Some(SurfaceGeome::ImpactEjecta), CrustGeome::Mafic),
             stack(Some(SurfaceGeome::Regolith), CrustGeome::Basaltic),
-            stack(None, CrustGeome::Silicate),
+            stack(None, CrustGeome::Felsic),
             stack(Some(SurfaceGeome::Regolith), CrustGeome::Anorthositic),
         ];
         (0..16)

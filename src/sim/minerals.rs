@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+/// Percent of the volume that metal grains need to have continuity
+const PERCOLATION: f64 = 0.29;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Element {
     H,
@@ -99,6 +102,7 @@ pub struct Dielectric {
     pub loss_tangent: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Magnetic {
     /// The volume magnetic susceptibility
     pub susceptibility: f64,
@@ -106,6 +110,7 @@ pub struct Magnetic {
     pub conductivity: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MineralProperties {
     /// Density of a solid grain without pores, g/cm^3
     pub density: f64,
@@ -441,6 +446,133 @@ impl Mineral {
     }
 }
 
+/// What each geome is made of
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GeomeRecipe {
+    /// Each mineral with its percentage of the mass of the solid grains, add up to 1
+    pub minerals: &'static [(Mineral, f64)],
+    /// Percent of the volume of the layer that is empty space between the grains
+    pub porosity: f64,
+    pub grain_size_um: f64,
+    /// 0 for fresh, 1 for mature
+    pub weathering: f64,
+    /// How deep the layer goes, in meters
+    pub thickness_m: f64,
+}
+
+/// The properties of a whole layer, mixed from the properties of its minerals
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bulk {
+    pub density: f64,
+    pub elements: ElementalComposition,
+    pub dielectric: Option<Dielectric>,
+    pub magnetic: Magnetic,
+    pub thermal_conductivity: f64,
+}
+
+impl GeomeRecipe {
+    /// Get the bulk properties of the whole layer based on the individual minerals
+    pub fn bulk(&self) -> Bulk {
+        let total: f64 = self.minerals.iter().map(|(_, share)| share).sum();
+        assert!(
+            (total - 1.0).abs() < 1e-9,
+            "the mass share of a recipe adds up to 1"
+        );
+        let minerals: Vec<(MineralProperties, f64)> = self
+            .minerals
+            .iter()
+            .map(|&(mineral, share)| (mineral.properties(), share))
+            .collect();
+
+        // get the volume of the minerals
+        let volume_per_gram: f64 = minerals
+            .iter()
+            .map(|(min_prop, share)| share / min_prop.density)
+            .sum();
+        let grain_density = 1.0 / volume_per_gram;
+        let volumes: Vec<(MineralProperties, f64)> = minerals
+            .iter()
+            .map(|&(min_prop, share)| (min_prop, share / min_prop.density / volume_per_gram))
+            .collect();
+
+        // add up the elemental masses from each mineral
+        let mut elements = [0.0; Element::ALL.len()];
+        for (min_prop, share) in &minerals {
+            for (total, element) in elements.iter_mut().zip(Element::ALL) {
+                *total += share * min_prop.elements.share(element);
+            }
+        }
+
+        // add up the magnetic suscepitiblity by volume, without the pore
+        let susceptibility: f64 = volumes
+            .iter()
+            .map(|(min_prop, vol)| vol * min_prop.magnetic.susceptibility)
+            .sum::<f64>()
+            * (1.0 - self.porosity);
+
+        Bulk {
+            density: grain_density * (1.0 - self.porosity),
+            elements: ElementalComposition(elements),
+            dielectric: self.dielectric(&volumes),
+            magnetic: Magnetic {
+                susceptibility,
+                conductivity: geometric_mean(&volumes, |min_prop| min_prop.magnetic.conductivity),
+            },
+            thermal_conductivity: geometric_mean(&volumes, |min_prop| {
+                min_prop.thermal_conductivity
+            }),
+        }
+    }
+
+    /// Get the dielectric properties of the minerals, or None if they're metallic enough
+    fn dielectric(&self, volumes: &[(MineralProperties, f64)]) -> Option<Dielectric> {
+        // sum up the volume of metallic minerals, without pore volume
+        let metal_volume: f64 = volumes
+            .iter()
+            .filter(|(min_prop, _)| min_prop.dielectric.is_none())
+            .map(|(_, vol)| vol)
+            .sum::<f64>()
+            * (1.0 - self.porosity);
+        if metal_volume >= PERCOLATION {
+            // enough metal that the grains touch, and there's continuity
+            return None;
+        }
+
+        // the starting refractive index and dielectric loss, for the pores
+        let solid = 1.0 - self.porosity;
+        let mut index = self.porosity / (1.0 - metal_volume);
+        let mut loss = 0.0;
+        // add up the refractive index and loss over the non-metallic minerals
+        for (min_prop, vol) in volumes {
+            let Some(dielectric) = min_prop.dielectric else {
+                continue;
+            };
+
+            let mineral_vol_share = vol * solid / (1.0 - metal_volume);
+            let root = dielectric.permittivity.sqrt();
+            index += mineral_vol_share * root;
+            loss += mineral_vol_share * root * dielectric.loss_tangent / 2.0;
+        }
+
+        // square the index to get back to the permitivity, and then add the metal grains
+        Some(Dielectric {
+            permittivity: index.powi(2) * (1.0 + 2.0 * metal_volume) / (1.0 - metal_volume),
+            loss_tangent: 2.0 * loss / index,
+        })
+    }
+}
+
+fn geometric_mean(
+    volumes: &[(MineralProperties, f64)],
+    of: impl Fn(&MineralProperties) -> f64,
+) -> f64 {
+    volumes
+        .iter()
+        .map(|(min_prop, vol)| vol * of(min_prop).ln())
+        .sum::<f64>()
+        .exp()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,5 +644,65 @@ mod tests {
         ] {
             assert!(brine > 1e6 * mineral.properties().magnetic.conductivity);
         }
+    }
+
+    /// Make a recipe of the minerals with no pores
+    fn solid(minerals: &'static [(Mineral, f64)], porosity: f64) -> GeomeRecipe {
+        GeomeRecipe {
+            minerals,
+            porosity,
+            grain_size_um: 100.0,
+            weathering: 0.0,
+            thickness_m: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_layer_of_one_mineral_with_no_pores_is_like_that_mineral() {
+        let bulk = solid(&[(Mineral::Quartz, 1.0)], 0.0).bulk();
+        let quartz = Mineral::Quartz.properties();
+        assert!((bulk.density - quartz.density).abs() < 1e-12);
+        let dielectric = bulk.dielectric.unwrap();
+        assert!((dielectric.permittivity - 4.5).abs() < 1e-12);
+        assert!((dielectric.loss_tangent - 0.0005).abs() < 1e-12);
+        assert!((bulk.thermal_conductivity - quartz.thermal_conductivity).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_grains_of_a_mix_are_as_dense_as_their_mass_over_their_volume() {
+        // 0.5 g of ice fills 0.545 cm^3, and 0.5 g of quartz fills 0.189 cm^3
+        let bulk = solid(&[(Mineral::WaterIce, 0.5), (Mineral::Quartz, 0.5)], 0.0).bulk();
+        assert!((bulk.density - 1.0 / (0.5 / 0.917 + 0.5 / 2.65)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pores_count_as_vacuum() {
+        let bulk = solid(&[(Mineral::Quartz, 1.0)], 0.5).bulk();
+        assert!((bulk.density - 2.65 / 2.0).abs() < 1e-12);
+        // half vacuum, with an index of 1, and half quartz, with an index of sqrt(4.5)
+        let index: f64 = 0.5 + 0.5 * 4.5f64.sqrt();
+        let dielectric = bulk.dielectric.unwrap();
+        assert!((dielectric.permittivity - index.powi(2)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn metal_grains_slow_radio_waves_until_they_touch_and_reflect_them() {
+        let clean = solid(&[(Mineral::Olivine, 1.0)], 0.0)
+            .bulk()
+            .dielectric
+            .unwrap();
+        let speckled = solid(&[(Mineral::Olivine, 0.9), (Mineral::IronNickel, 0.1)], 0.0)
+            .bulk()
+            .dielectric
+            .unwrap();
+        assert!(speckled.permittivity > clean.permittivity);
+        let metal = solid(&[(Mineral::Olivine, 0.3), (Mineral::IronNickel, 0.7)], 0.0).bulk();
+        assert_eq!(metal.dielectric, None);
+    }
+
+    #[test]
+    #[should_panic(expected = "adds up to 1")]
+    fn a_recipe_whose_shares_do_not_add_up_to_one_is_a_bug() {
+        solid(&[(Mineral::Quartz, 0.5)], 0.0).bulk();
     }
 }

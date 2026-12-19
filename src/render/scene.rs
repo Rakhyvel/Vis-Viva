@@ -224,7 +224,7 @@ pub(crate) fn geome_color(stack: GeomeStack) -> [u8; 3] {
         CrustGeome::Mafic => [55, 60, 75],
         CrustGeome::Anorthositic => [205, 205, 200],
         CrustGeome::Basaltic => [60, 60, 65],
-        CrustGeome::Silicate => [205, 165, 135],
+        CrustGeome::Felsic => [205, 165, 135],
     };
 
     match stack.surface {

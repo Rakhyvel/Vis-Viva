@@ -171,7 +171,7 @@ pub fn overlay_color(geome: Geome) -> [u8; 3] {
         Geome::Crust(CrustGeome::Mafic) => ORANGE,
         Geome::Crust(CrustGeome::Basaltic) => BLUE,
         Geome::Crust(CrustGeome::Anorthositic) => SAND,
-        Geome::Crust(CrustGeome::Silicate) => AQUA,
+        Geome::Crust(CrustGeome::Felsic) => AQUA,
         Geome::Mantle(MantleGeome::Rock) => SAND,
         Geome::Mantle(MantleGeome::Ocean) => BLUE,
         Geome::Mantle(MantleGeome::Iron) => ORANGE,
@@ -286,7 +286,7 @@ mod tests {
     const MAFIC: Geome = Geome::Crust(CrustGeome::Mafic);
     const BASALTIC: Geome = Geome::Crust(CrustGeome::Basaltic);
     const ICE: Geome = Geome::Crust(CrustGeome::Ice);
-    const SILICATE: Geome = Geome::Crust(CrustGeome::Silicate);
+    const SILICATE: Geome = Geome::Crust(CrustGeome::Felsic);
     const ANORTHOSITIC: Geome = Geome::Crust(CrustGeome::Anorthositic);
 
     fn texel(bytes: &[u8], tiles: usize, tile: usize, row: usize) -> [u8; 4] {

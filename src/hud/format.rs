@@ -81,7 +81,7 @@ impl Geome {
             Geome::Crust(CrustGeome::Mafic) => "Mafic",
             Geome::Crust(CrustGeome::Anorthositic) => "Anorthositic",
             Geome::Crust(CrustGeome::Basaltic) => "Basaltic",
-            Geome::Crust(CrustGeome::Silicate) => "Silicate",
+            Geome::Crust(CrustGeome::Felsic) => "Felsic",
             Geome::Mantle(MantleGeome::Rock) => "Rock",
             Geome::Mantle(MantleGeome::Ocean) => "Ocean",
             Geome::Mantle(MantleGeome::Iron) => "Iron",

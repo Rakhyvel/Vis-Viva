@@ -424,7 +424,7 @@ fn ir_signature(stack: &GeomeStack) -> Vec<Band> {
         CrustGeome::Mafic => [0.15, 0.0, 0.02],
         CrustGeome::Basaltic => [0.1, 0.0, 0.02],
         CrustGeome::Anorthositic => [0.04, 0.0, 0.02],
-        CrustGeome::Silicate => [0.03, 0.0, 0.3],
+        CrustGeome::Felsic => [0.03, 0.0, 0.3],
     };
     let depths = match stack.surface {
         // Frost hides the crust because light goes into only the top micrometers
