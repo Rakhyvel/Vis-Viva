@@ -2,10 +2,8 @@ use std::sync::LazyLock;
 
 use crate::sim::minerals::{GeomeRecipe, Spectrum};
 
-mod placement;
-mod recipes;
-
-pub use placement::assign;
+pub mod placement;
+pub mod recipes;
 
 // TODO:
 // - Sulfur volatiles
@@ -80,6 +78,17 @@ pub struct GeomeStack {
 }
 
 impl GeomeStack {
+    pub const COUNT: usize =
+        (SurfaceGeome::ALL.len() + 1) * CrustGeome::ALL.len() * MantleGeome::ALL.len();
+
+    /// Where this stack sits in `GeomeStack::ALL`
+    pub fn index(&self) -> usize {
+        // "no surface" comes before all the real surfaces
+        let surface = self.surface.map_or(0, |surface| surface as usize + 1);
+        let crust = surface * CrustGeome::ALL.len() + self.crust as usize;
+        crust * MantleGeome::ALL.len() + self.mantle as usize
+    }
+
     /// Gives every geome stack that a tile can have
     pub fn all() -> Vec<GeomeStack> {
         let mut stacks = vec![];
@@ -131,11 +140,7 @@ impl GeomeStack {
     }
 
     pub fn spectrum(&self) -> Spectrum {
-        SPECTRA
-            .iter()
-            .find(|(stack, _)| stack == self)
-            .expect("SPECTRA holds every stack")
-            .1
+        SPECTRA[self.index()]
     }
 
     pub fn single_scattering_albedo(&self) -> f64 {
@@ -143,10 +148,10 @@ impl GeomeStack {
     }
 }
 
-static SPECTRA: LazyLock<Vec<(GeomeStack, Spectrum)>> = LazyLock::new(|| {
+static SPECTRA: LazyLock<Vec<Spectrum>> = LazyLock::new(|| {
     GeomeStack::all()
-        .into_iter()
-        .map(|stack| (stack, stack.top().spectrum()))
+        .iter()
+        .map(|stack| stack.top().spectrum())
         .collect()
 });
 
@@ -225,6 +230,15 @@ mod tests {
                 over(Some(SurfaceGeome::WaterIce), crust).single_scattering_albedo()
                     > over(None, crust).single_scattering_albedo()
             );
+        }
+    }
+
+    #[test]
+    fn each_stack_sits_at_its_own_index() {
+        let stacks = GeomeStack::all();
+        assert_eq!(stacks.len(), GeomeStack::COUNT);
+        for (i, stack) in stacks.iter().enumerate() {
+            assert_eq!(stack.index(), i, "{stack:?}");
         }
     }
 }

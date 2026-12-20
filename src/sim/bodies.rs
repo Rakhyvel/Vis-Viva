@@ -1,4 +1,7 @@
-use std::f64::consts::{PI, TAU};
+use std::{
+    f64::consts::{PI, TAU},
+    ops::Range,
+};
 
 use apricot::geometry::{ray::Ray, tri::Tri};
 use hecs::Entity;
@@ -9,7 +12,10 @@ use crate::astro::{
     units::{G, HOURS_PER_YEAR, LITTLE_G, SECONDS_PER_HOUR},
 };
 
-///! Celestial bodies
+pub const HABITABLE_BAR: Range<f64> = 0.8..1.5;
+pub const HABITABLE_K: Range<f64> = 270.0..300.0;
+
+/// Celestial bodies
 #[derive(Debug, Clone, Copy)]
 pub struct Body {
     pub category: Category,
@@ -67,7 +73,7 @@ impl Body {
     }
 
     pub fn habitable(&self) -> bool {
-        (0.8..1.5).contains(&self.atmos_pressure) && (270.0..300.0).contains(&self.temperature)
+        HABITABLE_BAR.contains(&self.atmos_pressure) && HABITABLE_K.contains(&self.temperature)
     }
 
     pub fn is_giant(&self) -> bool {

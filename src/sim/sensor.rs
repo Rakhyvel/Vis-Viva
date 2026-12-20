@@ -195,11 +195,9 @@ impl Instrument {
     }
 
     pub fn signature(&self, stack: &GeomeStack) -> Vec<Band> {
-        SIGNATURES
-            .iter()
-            .find(|(instrument, s, _)| instrument == self && s == stack)
+        SIGNATURES[*self as usize]
+            .get(stack.index())
             .expect("SIGNATURES holds every instrument that reads the ground, and every stack")
-            .2
             .clone()
     }
 
@@ -245,14 +243,16 @@ impl Instrument {
 }
 
 /// All the bands that each instrument reads from each stack
-static SIGNATURES: LazyLock<Vec<(Instrument, GeomeStack, Vec<Band>)>> = LazyLock::new(|| {
+static SIGNATURES: LazyLock<Vec<Vec<Vec<Band>>>> = LazyLock::new(|| {
     Instrument::ALL
         .iter()
-        .filter(|&&instrument| instrument != Instrument::Magnetometer)
-        .flat_map(|&instrument| {
-            GeomeStack::all()
-                .into_iter()
-                .map(move |stack| (instrument, stack, instrument.work_out_signature(&stack)))
+        .map(|&instrument| match instrument {
+            // what it reads depends on the field around the body, so `signature_on` works it out each time
+            Instrument::Magnetometer => vec![],
+            _ => GeomeStack::all()
+                .iter()
+                .map(|stack| instrument.work_out_signature(stack))
+                .collect(),
         })
         .collect()
 });

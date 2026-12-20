@@ -39,6 +39,7 @@ pub struct Survey {
     /// whether any sensor has read the body yet
     pub read: bool,
     magnetics: Magnetics,
+    candidates: Vec<GeomeStack>,
 
     /// the geome stacks for the tiles that have been read, and what each instrument reads from them
     model: StackModel,
@@ -51,14 +52,15 @@ pub struct Survey {
 }
 
 impl Survey {
-    pub fn unknown(body: &Body, magnetics: Magnetics) -> Self {
+    pub fn unknown(body: &Body, magnetics: Magnetics, candidates: Vec<GeomeStack>) -> Self {
         Self::guessing(
             air_guesses(body.equilibrium_temperature(), body.surface_gravity()),
             magnetics,
+            candidates,
         )
     }
 
-    fn guessing(guesses: Vec<AirGuess>, magnetics: Magnetics) -> Self {
+    fn guessing(guesses: Vec<AirGuess>, magnetics: Magnetics, candidates: Vec<GeomeStack>) -> Self {
         // even prior for all the guesses
         let log_prior = -(guesses.len() as f64).ln();
         Self {
@@ -72,7 +74,8 @@ impl Survey {
                 .collect(),
             read: false,
             magnetics,
-            model: StackModel::new(&Observations::default(), &magnetics),
+            model: StackModel::new(&Observations::default(), &magnetics, &candidates),
+            candidates,
             tile_likelihoods: vec![],
             displayed_air_posterior: vec![],
             next: 0,
@@ -166,8 +169,8 @@ struct StackModel {
 }
 
 impl StackModel {
-    fn new(observations: &Observations, magnetics: &Magnetics) -> Self {
-        let stacks = GeomeStack::all();
+    fn new(observations: &Observations, magnetics: &Magnetics, candidates: &[GeomeStack]) -> Self {
+        let stacks = candidates.to_vec();
         // the signatures that instruments read from each stack
         let signatures: Vec<(Instrument, Vec<Vec<Band>>)> = observations
             .instruments()
@@ -357,7 +360,7 @@ fn refit(observations: &Observations, known: &mut Survey) -> Vec<u32> {
     // a new instrument changes which stacks look alike
     if !known.model.is_built_for(observations) {
         // start the model and every likelihood over
-        known.model = StackModel::new(observations, &known.magnetics);
+        known.model = StackModel::new(observations, &known.magnetics, &known.candidates);
         known.tile_likelihoods.clear();
     }
     known
@@ -500,10 +503,12 @@ pub fn update_known_geomes(world: &World, body: Entity) {
 fn layers(chances: &[(GeomeStack, f64)], prior: &[(GeomeStack, f64)]) -> [Knowledge; 3] {
     Layer::ALL.map(|layer| {
         let geomes = marginal(chances, layer);
-        if is_same(&geomes, &marginal(&prior, layer)) {
+        let before = marginal(prior, layer);
+        if before.len() > 1 && is_same(&geomes, &before) {
             // the readings left this layer as it was before any readings
             Knowledge::Unknown
         } else {
+            // the readings moved this layer, or the body could only ever have had one geome there
             Knowledge::Chances(geomes)
         }
     })
@@ -571,7 +576,7 @@ mod tests {
         tile: u32,
         atmo_hypos: &[AtmoHypothesis],
     ) -> Vec<(GeomeStack, f64)> {
-        let model = StackModel::new(observations, &EUROPA);
+        let model = StackModel::new(observations, &EUROPA, &GeomeStack::all());
         let likelihoods = class_log_likelihoods(&model, observations, tile, atmo_hypos);
         marginalize_air(&likelihoods, &model, atmo_hypos)
     }
@@ -722,7 +727,7 @@ mod tests {
     #[test]
     fn updating_a_body_brings_its_known_geomes_up_to_date() {
         let mut world = World::new();
-        let air = Survey::guessing(vec![clear()[0].guess], EUROPA);
+        let air = Survey::guessing(vec![clear()[0].guess], EUROPA, GeomeStack::all());
         let body = world.spawn((fresh_mare(10.0), KnownGeomes::unmapped(1), air));
         update_known_geomes(&world, body);
         let known = world.get::<&KnownGeomes>(body).unwrap();
@@ -792,7 +797,7 @@ mod tests {
         let truth = guesses[5];
         assert!((0.005..0.008).contains(&truth.pressure));
         let observations = read_through(&truth.column.infrared, &varied_ground());
-        let mut known = Survey::guessing(guesses, EUROPA);
+        let mut known = Survey::guessing(guesses, EUROPA, GeomeStack::all());
         weigh_air(&observations, &mut known);
         assert_eq!(known.likeliest(), truth);
 
@@ -809,7 +814,7 @@ mod tests {
     #[test]
     fn readings_with_no_air_in_them_say_there_is_none() {
         let observations = read_through(&Infrared::CLEAR, &varied_ground());
-        let mut known = Survey::guessing(air_guesses(206.0, 3.72), EUROPA);
+        let mut known = Survey::guessing(air_guesses(206.0, 3.72), EUROPA, GeomeStack::all());
         weigh_air(&observations, &mut known);
         let (low, high) = known.likely_range();
         assert_eq!((low.air, high.air), (None, None));
@@ -818,7 +823,7 @@ mod tests {
 
     #[test]
     fn the_likely_range_runs_from_the_thinnest_to_the_thickest_air_that_holds_real_chance() {
-        let mut known = Survey::guessing(air_guesses(255.0, 9.81), EUROPA);
+        let mut known = Survey::guessing(air_guesses(255.0, 9.81), EUROPA, GeomeStack::all());
         for (i, atmo_hypo) in known.atmo_hypos.iter_mut().enumerate() {
             atmo_hypo.posterior = if i == 5 || i == 7 { 0.5 } else { 0.0 };
         }
@@ -836,7 +841,7 @@ mod tests {
             let mut observations = Observations::new(2);
             observations.add(IR, 0, &ground(mare), first * PASS, 2.0);
             observations.add(IR, 1, &ground(dust), 10.0 * PASS, 2.0);
-            let air = Survey::guessing(vec![clear()[0].guess], EUROPA);
+            let air = Survey::guessing(vec![clear()[0].guess], EUROPA, GeomeStack::all());
             (observations, KnownGeomes::unmapped(2), air)
         };
         let mut world = World::new();
@@ -860,7 +865,7 @@ mod tests {
     fn only_a_tile_with_a_new_reading_is_worked_out_again() {
         let mare = stack(Some(SurfaceGeome::ImpactEjecta), CrustGeome::Mafic);
         let mut observations = read_through(&Infrared::CLEAR, &[(mare, 2.0), (mare, 2.0)]);
-        let mut known = Survey::guessing(vec![clear()[0].guess], EUROPA);
+        let mut known = Survey::guessing(vec![clear()[0].guess], EUROPA, GeomeStack::all());
         assert_eq!(update_air(&observations, &mut known), [0, 1]);
         assert!(update_air(&observations, &mut known).is_empty());
         observations.add(IR, 1, &ground(mare), PASS, 2.0);
@@ -878,14 +883,14 @@ mod tests {
 
     #[test]
     fn with_no_readings_every_stack_is_in_one_class() {
-        let model = StackModel::new(&Observations::default(), &EUROPA);
+        let model = StackModel::new(&Observations::default(), &EUROPA, &GeomeStack::all());
         assert_eq!(model.equiv_class.len(), 1);
         assert_eq!(model.equiv_class[0].cardinality, model.stacks.len() as f64);
     }
 
     #[test]
     fn the_ir_spectrometer_cannot_tell_mantles_apart_so_every_class_holds_all_of_them() {
-        let model = StackModel::new(&fresh_mare(1.0), &EUROPA);
+        let model = StackModel::new(&fresh_mare(1.0), &EUROPA, &GeomeStack::all());
         let mantles = MantleGeome::ALL.len() as f64;
         assert!(model
             .equiv_class
@@ -901,7 +906,7 @@ mod tests {
 
     #[test]
     fn with_no_readings_the_air_posterior_is_the_prior() {
-        let mut known = Survey::guessing(air_guesses(255.0, 9.81), EUROPA);
+        let mut known = Survey::guessing(air_guesses(255.0, 9.81), EUROPA, GeomeStack::all());
         // make one guess twice as likely as the others before any readings
         known.atmo_hypos[3].log_prior += 2.0f64.ln();
         update_air(&Observations::default(), &mut known);
@@ -1033,7 +1038,7 @@ mod tests {
             .collect();
         let mut observations = Observations::new(1);
         observations.add(magnetometer, 0, &field, 10.0 * PASS, 1.0);
-        let model = StackModel::new(&observations, &EARTH);
+        let model = StackModel::new(&observations, &EARTH, &GeomeStack::all());
         let likelihoods = class_log_likelihoods(&model, &observations, 0, &clear());
         let stacks = marginalize_air(&likelihoods, &model, &clear());
         let felsic = share(&stacks, |stack| stack.crust == CrustGeome::Felsic);
@@ -1062,5 +1067,30 @@ mod tests {
             stack.crust == CrustGeome::Ice && stack.mantle == MantleGeome::Ocean
         });
         assert!(ocean / ice > 0.99);
+    }
+
+    #[test]
+    fn a_layer_with_one_candidate_is_known_before_it_tells_anything_apart() {
+        let bare = GeomeStack {
+            surface: None,
+            crust: CrustGeome::Mafic,
+            mantle: MantleGeome::Rock,
+        };
+        let ejecta = GeomeStack {
+            surface: Some(SurfaceGeome::ImpactEjecta),
+            crust: CrustGeome::Mafic,
+            mantle: MantleGeome::Rock,
+        };
+        let prior = [(bare, 0.5), (ejecta, 0.5)];
+        let [surface, crust, mantle] = layers(&prior, &prior);
+        assert_eq!(surface, Knowledge::Unknown);
+        assert_eq!(
+            crust,
+            Knowledge::Chances(vec![(Geome::Crust(CrustGeome::Mafic), 1.0)])
+        );
+        assert_eq!(
+            mantle,
+            Knowledge::Chances(vec![(Geome::Mantle(MantleGeome::Rock), 1.0)])
+        );
     }
 }

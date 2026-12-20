@@ -26,14 +26,44 @@ pub fn assign(body: &Body, tile_map: &TileMap, rng: &mut impl Rng) -> TrueGeomes
                 let ejecta = craters // do any of the craters overlap with this tile?
                     .iter()
                     .any(|(center, cos_radius)| dir.dot(center) > *cos_radius);
-                GeomeStack {
-                    surface: surface(body, temperature, ejecta),
-                    crust: crust(body, heights[i as usize] < sea),
-                    mantle: mantle(body),
-                }
+                stack_at(body, temperature, heights[i as usize] < sea, ejecta)
             })
             .collect(),
     )
+}
+
+fn stack_at(body: &Body, temperature: f64, lowland: bool, ejecta: bool) -> GeomeStack {
+    GeomeStack {
+        surface: surface(body, temperature, ejecta),
+        crust: crust(body, lowland),
+        mantle: mantle(body),
+    }
+}
+
+pub fn candidates(bodies: &[Body], tile_map: &TileMap) -> Vec<GeomeStack> {
+    let mut latitudes: Vec<f64> = (0..tile_map.tris.len() as u32)
+        .map(|i| tile_map.latitude(i))
+        .collect();
+    latitudes.sort_by(f64::total_cmp);
+    latitudes.dedup();
+
+    let mut possible = vec![false; GeomeStack::COUNT];
+    // oh brother this guy STINKS
+    for body in bodies {
+        for &latitude in &latitudes {
+            let temperature = body.surface_temperature(latitude);
+            for lowland in [false, true] {
+                for ejecta in [false, true] {
+                    possible[stack_at(body, temperature, lowland, ejecta).index()] = true
+                }
+            }
+        }
+    }
+
+    GeomeStack::all()
+        .into_iter()
+        .filter(|stack| possible[stack.index()])
+        .collect()
 }
 
 /// Get random heights for each tile

@@ -5,22 +5,21 @@ use nalgebra_glm::vec3;
 use rand::Rng;
 
 use crate::{
-    astro::{
-        epoch::EphemerisTime,
-        state::State,
-        units::{METERS_PER_EARTH_RADIUS, SUN_MU},
+    astro::{epoch::EphemerisTime, state::State, units::SUN_MU},
+    generation::{
+        lexicon::Lexicon,
+        solar_system_gen::{self, lookalikes, Seen},
     },
-    generation::{lexicon::Lexicon, solar_system_gen},
     sim::{
         atmosphere::Atmosphere,
         bodies::{Body, Category, Dipole, TileMap, TileSets},
         classifier::{KnownGeomes, Survey},
         docking::{next_free_port, Docking, PortHost},
-        geomes,
+        geomes::placement::{assign, candidates},
         hierarchy::{Named, ParentBody},
         industry::{deliver_craft, Factory},
         life_support::Station,
-        magnetics::{Magnetics, OutsideField},
+        magnetics::Magnetics,
         parts::{id_hash, PartInventory, PartRegistry},
         propulsion::spawn_craft,
         resources::{Electrolyzer, Resource, ResourceStore, SolarPanel},
@@ -67,6 +66,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
             name: "The Sun".into(),
         },
         None,
+        None,
         tile_sets,
         &mut rng,
     );
@@ -78,6 +78,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
     let (planets, starter) = solar_system_gen::generate();
     for (i, system) in planets.into_iter().enumerate() {
         let name = lexicon.generate_word(7);
+        let mut seen = system.seen.iter();
 
         let planet_entity = spawn_body(
             &mut world,
@@ -85,6 +86,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
             system.planet.1,
             Named { name },
             Some(ParentBody { id: sun }),
+            seen.next(),
             &tile_sets,
             &mut rng,
         );
@@ -102,6 +104,7 @@ pub fn new_game(parts: &PartRegistry, tile_sets: &TileSets) -> NewGame {
                 moon.1,
                 Named { name },
                 Some(ParentBody { id: planet_entity }),
+                seen.next(),
                 &tile_sets,
                 &mut rng,
             );
@@ -278,6 +281,7 @@ fn spawn_body(
     state: State,
     named: Named,
     parent: Option<ParentBody>,
+    seen: Option<&Seen>,
     tile_sets: &TileSets,
     rng: &mut impl Rng,
 ) -> Entity {
@@ -289,7 +293,7 @@ fn spawn_body(
     let tile_map = TileMap::new(tiles);
     let known_geomes = KnownGeomes::unmapped(tile_map.tris.len());
     let observations = Observations::new(tile_map.tris.len());
-    let true_geomes = geomes::assign(&body, &tile_map, rng);
+    let true_geomes = assign(&body, &tile_map, rng);
 
     let entity = world.spawn((
         WorldPosition {
@@ -314,8 +318,13 @@ fn spawn_body(
     if body.tile_class().is_some() {
         let parent = parent.expect("every body with ground orbits another").id;
         let magnetics = Magnetics::of(world, &body, &state, parent);
+        let seen = seen.expect("the generator says what every body with ground looks like");
+        let tile_map = world.get::<&TileMap>(entity).expect("body just spawned");
+        let candidates = candidates(&lookalikes(seen), &tile_map);
+        drop(tile_map);
+        let survey = Survey::unknown(&body, magnetics, candidates);
         world
-            .insert(entity, (Survey::unknown(&body, magnetics), magnetics))
+            .insert(entity, (survey, magnetics))
             .expect("body just spawned");
     }
     if let Some(air) = Atmosphere::of(&body) {

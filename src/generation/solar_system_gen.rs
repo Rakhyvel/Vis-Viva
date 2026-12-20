@@ -1,4 +1,7 @@
-use std::f64::consts::{PI, TAU};
+use std::{
+    f64::consts::{PI, TAU},
+    ops::Range,
+};
 
 use rand::{seq::SliceRandom, Rng, SeedableRng};
 use rand_distr::{Distribution, Exp1, WeightedIndex};
@@ -33,9 +36,85 @@ const JUPITER: (f64, f64) = (317.8, 10.97);
 /// the pressure that hydrogen around a sub-neptune meets its rock (Young et al 2004)
 const ENVELOPE_BAR: f64 = 1e4;
 
+const CORE_SPREAD: f64 = 0.05;
+
 pub struct BodySystem {
     pub(crate) planet: (Body, State),
     pub(crate) moons: Vec<(Body, State)>,
+    pub(crate) seen: Vec<Seen>,
+}
+
+/// what can the player tell about a planet from just looking at it
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Seen {
+    dist_from_sun: f64,
+    body_radius: f64,
+    rotation_period_hours: f64,
+    ice_retention: f64,
+}
+
+impl Seen {
+    fn of(body: &Body, dist_from_sun: f64, ice_retention: f64) -> Self {
+        Self {
+            dist_from_sun,
+            body_radius: body.body_radius,
+            rotation_period_hours: body.rotation_period_hours,
+            ice_retention,
+        }
+    }
+}
+
+/// All the potential bodies that could be generated given the observable environmental properties
+pub fn lookalikes(seen: &Seen) -> Vec<Body> {
+    const CORE_STEPS: usize = 11;
+    // the step of the air pressure sweep
+    const LOG_BAR_STEP: f64 = 0.05;
+
+    assert!(
+        !has_envelope(seen.body_radius, seen.dist_from_sun),
+        "only a body with ground has lookalikes"
+    );
+
+    let t_eq = calculate_bare_temperature(seen.dist_from_sun);
+    let mut bodies = vec![];
+    for variation in sweep(-CORE_SPREAD..CORE_SPREAD, CORE_STEPS) {
+        let core_mass_fraction = core_mass_fraction(seen.dist_from_sun, variation);
+        let mut body = build_body(
+            seen.dist_from_sun,
+            Size::Radius(seen.body_radius),
+            core_mass_fraction,
+            seen.ice_retention,
+        );
+        body.rotation_period_hours = seen.rotation_period_hours;
+        let magnetic = has_magnetic_field(
+            body.body_radius,
+            core_mass_fraction,
+            body.rotation_period_hours,
+        );
+        let classes = atmos_classes(
+            magnetic,
+            body.body_radius,
+            body.density,
+            t_eq,
+            seen.dist_from_sun,
+        );
+        for (class, weight) in classes {
+            if weight == 0.0 {
+                continue; // the generator doens't draw this class
+            }
+            let log_bar = class.log_bar();
+            let steps = ((log_bar.end - log_bar.start) / LOG_BAR_STEP).ceil() as usize + 1;
+            for log in sweep(log_bar, steps) {
+                set_air(&mut body, seen.dist_from_sun, 10f64.powf(log));
+                bodies.push(body);
+            }
+        }
+    }
+    bodies
+}
+
+fn sweep(range: Range<f64>, steps: usize) -> impl Iterator<Item = f64> {
+    (0..steps).map(move |i| range.start + (range.end - range.start) * i as f64 / (steps - 1) as f64)
 }
 
 enum AtmosClass {
@@ -43,6 +122,17 @@ enum AtmosClass {
     Thin,
     Temperate,
     Runaway,
+}
+
+impl AtmosClass {
+    fn log_bar(&self) -> Range<f64> {
+        match self {
+            AtmosClass::Airless => -8.0..-4.0,
+            AtmosClass::Thin => -3.0..-1.3,
+            AtmosClass::Temperate => -0.5..0.8,
+            AtmosClass::Runaway => 1.0..2.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -212,6 +302,7 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
         let masses = moon_masses(rng, &planet, planet_au, orbits.len());
 
         let mut moons = vec![];
+        let mut seen = vec![Seen::of(&planet, planet_au, 1.0)];
         for (moon_orbital_radius, mass) in orbits.into_iter().zip(masses) {
             let ice_retention = tidal_ice_retention(moon_orbital_radius, roche_limit);
             let mut moon = generate_moon(rng, planet_au, mass, ice_retention);
@@ -228,12 +319,14 @@ fn generate_system(rng: &mut impl Rng) -> (Vec<BodySystem>, Option<usize>) {
             // set the moon to be tidally locked
             let locked = moon_initial_state.period(planet.mu).unwrap() * HOURS_PER_YEAR;
             set_spin(rng, &mut moon, planet_au, locked);
+            seen.push(Seen::of(&moon, planet_au, ice_retention));
             moons.push((moon, moon_initial_state));
         }
 
         planets.push(BodySystem {
             planet: (planet, initial_state),
             moons,
+            seen,
         });
     }
 
@@ -248,11 +341,25 @@ fn generate_planet(
     rotation_period_hours: Option<f64>,
     ice_retention: f64,
 ) -> Body {
+    let core_mass_fraction =
+        core_mass_fraction.unwrap_or(sample_core_mass_fraction(rng, dist_from_sun));
+    let mut body = build_body(dist_from_sun, size, core_mass_fraction, ice_retention);
+    let envelope = has_envelope(body.body_radius, dist_from_sun);
+    let rotation_period_hours = rotation_period_hours.unwrap_or(sample_rotation_period_hours(
+        rng,
+        body.body_radius,
+        body.density,
+        envelope,
+    ));
+    body.rotation_0 = rng.gen_range(0.0..2.0 * PI);
+    set_spin(rng, &mut body, dist_from_sun, rotation_period_hours);
+    body
+}
+
+fn build_body(dist_from_sun: f64, size: Size, core_mass_fraction: f64, ice_retention: f64) -> Body {
     let body_radius = size.radius();
     let envelope = has_envelope(body_radius, dist_from_sun);
     let category = categorize_planet(body_radius, envelope);
-    let core_mass_fraction =
-        core_mass_fraction.unwrap_or(sample_core_mass_fraction(rng, dist_from_sun));
     let volatiles = sample_ice_fraction(dist_from_sun, body_radius) * ice_retention;
     let f_iron = core_mass_fraction * (1.0 - volatiles);
     // oxygen binds to iron in development and prevents it from sinking to the core
@@ -261,23 +368,17 @@ fn generate_planet(
         Size::Radius(_) => estimate_density(category, body_radius, f_iron, volatiles),
         Size::GiantMass(mass) => EARTH_DENSITY_G_CM3 * mass / body_radius.powi(3),
     };
-    let rotation_period_hours = rotation_period_hours.unwrap_or(sample_rotation_period_hours(
-        rng,
-        body_radius,
-        density,
-        envelope,
-    ));
 
     pub fn mass(density: f64, body_radius: f64) -> f64 {
         (density / EARTH_DENSITY_G_CM3) * body_radius.powi(3)
     }
     let mu = G * mass(density, body_radius);
 
-    let mut body = Body {
+    Body {
         category,
         body_radius,
-        rotation_period_hours,
-        rotation_0: rng.gen_range(0.0..2.0 * PI),
+        rotation_period_hours: 0.0, // to be set in set_spin
+        rotation_0: 0.0,            // drawn in generate_planet
         temperature: calculate_bare_temperature(dist_from_sun),
         atmos_pressure: 0.0, // to be set in set_spin
         core_mass_fraction,
@@ -288,9 +389,7 @@ fn generate_planet(
         ancient_field: None,                // to be set in set_spin
         density,
         mu,
-    };
-    set_spin(rng, &mut body, dist_from_sun, rotation_period_hours);
-    body
+    }
 }
 
 fn set_spin(rng: &mut impl Rng, body: &mut Body, dist_from_sun: f64, rotation_period_hours: f64) {
@@ -309,8 +408,7 @@ fn set_spin(rng: &mut impl Rng, body: &mut Body, dist_from_sun: f64, rotation_pe
         None => None,
     };
 
-    let t_eq = calculate_bare_temperature(dist_from_sun);
-    body.atmos_pressure = if has_envelope(body.body_radius, dist_from_sun) {
+    let atmos_pressure = if has_envelope(body.body_radius, dist_from_sun) {
         ENVELOPE_BAR
     } else {
         sample_atmos_pressure(
@@ -318,11 +416,16 @@ fn set_spin(rng: &mut impl Rng, body: &mut Body, dist_from_sun: f64, rotation_pe
             body.magnetic_field.is_some(),
             body.body_radius,
             body.density,
-            t_eq,
+            calculate_bare_temperature(dist_from_sun),
             dist_from_sun,
         )
     };
-    body.temperature = apply_greenhouse(t_eq, body.atmos_pressure)
+    set_air(body, dist_from_sun, atmos_pressure);
+}
+
+fn set_air(body: &mut Body, dist_from_sun: f64, atmos_pressure: f64) {
+    body.atmos_pressure = atmos_pressure;
+    body.temperature = apply_greenhouse(calculate_bare_temperature(dist_from_sun), atmos_pressure);
 }
 
 fn moon_orbits(rng: &mut impl Rng, innermost: f64, outermost: f64, max: usize) -> Vec<f64> {
@@ -482,8 +585,11 @@ fn spin_after_tides(
 }
 
 fn sample_core_mass_fraction(rng: &mut impl Rng, orbital_radius_au: f64) -> f64 {
+    core_mass_fraction(orbital_radius_au, rng.gen_range(-CORE_SPREAD..CORE_SPREAD))
+}
+
+fn core_mass_fraction(orbital_radius_au: f64, variation: f64) -> f64 {
     let base = 0.85 * (0.40f64).powf(orbital_radius_au);
-    let variation = rng.gen_range(-0.05..0.05);
     (base + variation).clamp(0.05, 0.7)
 }
 
@@ -655,9 +761,32 @@ fn sample_atmos_pressure(
     t_eq: f64,
     orbital_radius_au: f64,
 ) -> f64 {
+    let choices = atmos_classes(
+        magnetic_field,
+        body_radius,
+        density,
+        t_eq,
+        orbital_radius_au,
+    );
+    let (class, _) = choices.choose_weighted(&mut *rng, |(_, w)| *w).unwrap();
+    10f64.powf(rng.gen_range(class.log_bar()))
+}
+
+fn atmos_classes(
+    magnetic_field: bool,
+    body_radius: f64,
+    density: f64,
+    t_eq: f64,
+    orbital_radius_au: f64,
+) -> [(AtmosClass, f64); 4] {
     if t_eq < 80.0 {
         // Nothing's really gaseous down here
-        return 10f64.powf(rng.gen_range(-8.0..-4.0));
+        return [
+            (AtmosClass::Airless, 1.0),
+            (AtmosClass::Thin, 0.0),
+            (AtmosClass::Temperate, 0.0),
+            (AtmosClass::Runaway, 0.0),
+        ];
     }
 
     // Retention score, normalized so earth ~ 1
@@ -667,21 +796,12 @@ fn sample_atmos_pressure(
     let mag = if magnetic_field { 1.5 } else { 1.0 };
     let hot = t_eq > 400.0;
 
-    let choices = [
+    [
         (AtmosClass::Airless, (1.0 / retention * mag).min(20.0)),
         (AtmosClass::Thin, 1.0),
         (AtmosClass::Temperate, retention * mag),
         (AtmosClass::Runaway, if hot { retention * 2.0 } else { 0.0 }),
-    ];
-
-    let (class, _) = choices.choose_weighted(&mut *rng, |(_, w)| *w).unwrap();
-
-    match class {
-        AtmosClass::Airless => 10f64.powf(rng.gen_range(-8.0..-4.0)),
-        AtmosClass::Thin => 10f64.powf(rng.gen_range(-3.0..-1.3)),
-        AtmosClass::Temperate => 10f64.powf(rng.gen_range(-0.5..0.8)),
-        AtmosClass::Runaway => 10f64.powf(rng.gen_range(1.0..2.0)),
-    }
+    ]
 }
 
 fn apply_greenhouse(t_eq: f64, atmos_pressure: f64) -> f64 {
@@ -750,7 +870,11 @@ fn mix_density(f_iron: f64, f_rock: f64, f_ice: f64, ice_density: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use crate::sim::atmosphere::{Atmosphere, Gas};
+    use crate::sim::{
+        atmosphere::{Atmosphere, Gas},
+        bodies::TileMap,
+        geomes::placement::{assign, candidates},
+    };
 
     use super::*;
 
@@ -1138,5 +1262,48 @@ mod tests {
             let earth = sample_dipole(&mut rng, 1.0);
             assert!((1e-5..1e-4).contains(&earth.surface_tesla));
         }
+    }
+
+    #[test]
+    fn every_stack_that_a_body_gets_is_one_its_sensors_weigh() {
+        let tile_map = TileMap::new(crate::render::icosphere::generate(2).tile_tris);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(13);
+        for _ in 0..50 {
+            let (planets, _) = generate_system(&mut rng);
+            for system in &planets {
+                let bodies = std::iter::once(&system.planet).chain(&system.moons);
+                for ((body, _), seen) in bodies.zip(&system.seen) {
+                    if body.tile_class().is_none() {
+                        continue;
+                    }
+                    let candidates = candidates(&lookalikes(seen), &tile_map);
+                    for stack in assign(body, &tile_map, &mut rng).0 {
+                        assert!(candidates.contains(&stack), "{stack:?} on {body:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_lookalikes_of_a_body_are_built_from_every_core_and_air_it_could_have() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(14);
+        let mut earth = generate_planet(&mut rng, 1.0, Size::Radius(1.0), None, None, 1.0);
+        set_spin(&mut rng, &mut earth, 1.0, 24.0);
+        let bodies = lookalikes(&Seen::of(&earth, 1.0, 1.0));
+        let span = |field: fn(&Body) -> f64| {
+            let values = bodies.iter().map(field);
+            let low = values.clone().fold(f64::INFINITY, f64::min);
+            (low, values.fold(f64::NEG_INFINITY, f64::max))
+        };
+        // the core strays 0.05 either way from what 1 AU gives
+        let base = core_mass_fraction(1.0, 0.0);
+        assert_eq!(span(|b| b.core_mass_fraction), (base - 0.05, base + 0.05));
+        // from airless up to the thickest temperate air
+        assert_eq!(span(|b| b.atmos_pressure.log10().round()), (-8.0, 1.0));
+        assert!(bodies
+            .iter()
+            .all(|b| b.body_radius == 1.0 && b.rotation_period_hours == 24.0));
+        assert!(bodies.iter().any(|b| b.habitable()));
     }
 }
